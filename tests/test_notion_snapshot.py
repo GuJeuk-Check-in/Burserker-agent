@@ -52,6 +52,16 @@ def test_no_approval_no_snapshot(tmp_path):
     assert not (tmp_path/'private').exists()
 
 
+def test_macos_decomposed_korean_filename_preserves_full_title(tmp_path):
+    root = tmp_path/'export'; root.mkdir()
+    title = '청소년 문화의 집 서비스'
+    filename = unicodedata.normalize('NFD', title) + f' {PAGE}.md'
+    (root/filename).write_text('# ' + title + '\n\n팀 업무 자료예요.')
+    path = tmp_path/'private'/'snapshot.json'
+    n.prepare(root, path, '2026-12-01', approved_pm_only=True)
+    assert n.Snapshot(path).read(PAGE)['documents'][0]['title'] == title
+
+
 def test_sensitive_paths_never_read_and_csv_fields_removed(snapshot, monkeypatch, tmp_path):
     root, _, _ = snapshot
     key = root/'server.key'

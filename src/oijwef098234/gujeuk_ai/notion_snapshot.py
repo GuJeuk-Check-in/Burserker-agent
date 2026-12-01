@@ -96,7 +96,8 @@ def prepare(export_root, output, as_of, *, approved_pm_only=False):
         if PRIVATE_PATH.search(relative):
             excluded['private_or_credential_path'] += 1
             continue
-        match = FILE_ID.search(normalized(path.name))
+        filename = normalized(path.name)
+        match = FILE_ID.search(filename)
         if not match:
             excluded['attachment_or_unsupported'] += 1
             continue
@@ -118,7 +119,7 @@ def prepare(export_root, output, as_of, *, approved_pm_only=False):
         if len(text.encode()) > MAX_FILE:
             excluded['file_too_large'] += 1
             continue
-        title = normalized(path.name[:match.start()]).strip()[:500]
+        title = filename[:match.start()].strip()[:500]
         if kind == 'csv':
             try:
                 reader = csv.DictReader(io.StringIO(text))

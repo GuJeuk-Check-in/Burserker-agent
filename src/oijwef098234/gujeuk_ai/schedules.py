@@ -21,14 +21,23 @@ POLICY = ('최근 법동 공지의 작성일과 내용을 비교하고, 이번 �
 
 
 def slot(config, timestamp):
+    if config.get('repeat') == 'once':
+        return datetime.fromisoformat(config['run_at']).timestamp()
     current = datetime.fromtimestamp(timestamp, ZONE)
+    if config.get('repeat') == 'daily':
+        result = current.replace(hour=config['hour'], minute=config['minute'], second=0, microsecond=0)
+        return (result if result <= current else result - timedelta(days=1)).timestamp()
     result = (current - timedelta(days=(current.weekday() - config['weekday']) % 7)).replace(
         hour=config['hour'], minute=config['minute'], second=0, microsecond=0)
     return (result if result <= current else result - timedelta(days=7)).timestamp()
 
 
 def next_run(config, timestamp):
-    return datetime.fromtimestamp(slot(config, timestamp) + 7 * 86400, ZONE).isoformat()
+    when = slot(config, timestamp)
+    if config.get('repeat') == 'once':
+        return datetime.fromtimestamp(when, ZONE).isoformat() if when > timestamp else None
+    interval = 86400 if config.get('repeat') == 'daily' else 7 * 86400
+    return datetime.fromtimestamp(when + interval, ZONE).isoformat()
 
 
 class ScheduleStore(MessageStore):
@@ -56,7 +65,11 @@ class ScheduleStore(MessageStore):
 
     def prepare_schedule(self, request, actor, origin, config, clock):
         key, raw = json.dumps([actor, origin, request]), json.dumps(config, sort_keys=True, ensure_ascii=False)
-        binding = json.dumps([config['channel_id'], config['weekday'], config['hour'], config['minute']])
+        if config.get('mode') == 'reminder':
+            binding = json.dumps(['reminder', config['channel_id'], config['repeat'], config.get('run_at'),
+                                  config.get('weekday'), config.get('hour'), config.get('minute'), config['content']])
+        else:
+            binding = json.dumps([config['channel_id'], config['weekday'], config['hour'], config['minute']])
         with self.db:
             self.db.execute('INSERT OR IGNORE INTO schedules VALUES(?,?,?,?,?,?,?,?,?,?)',
                 (secrets.token_hex(8), key, actor, origin, binding, raw, clock, None, 'prepared', None))
@@ -80,6 +93,9 @@ class ScheduleStore(MessageStore):
                 return
             if row['state'] != 'prepared' or clock - row['created'] > 900:
                 raise ValueError('schedule_preview_expired')
+            config = json.loads(row['config'])
+            if config.get('repeat') == 'once' and slot(config, clock) <= clock:
+                raise ValueError('schedule_time_already_passed')
             existing = self.db.execute("SELECT actor FROM schedules WHERE binding=? AND state='active'", (row['binding'],)).fetchone()
             if existing and existing['actor'] != actor:
                 raise AccessDenied('같은 채널·시간에 다른 PM의 예약이 있어요. 중복 예약하지 않아요.')
@@ -146,15 +162,53 @@ class ScheduleStore(MessageStore):
 
     def finish_run(self, ident, when, lease, state, receipt=None, error=''):
         with self.db:
-            self.db.execute('''UPDATE schedule_runs SET state=?,receipt=?,error=?
+            changed = self.db.execute('''UPDATE schedule_runs SET state=?,receipt=?,error=?
                 WHERE schedule=? AND slot=? AND lease=?''',
                 (state, json.dumps(receipt) if receipt else None, error, ident, when, lease))
+            if changed.rowcount and state == 'sent':
+                row = self.db.execute('SELECT config FROM schedules WHERE id=?', (ident,)).fetchone()
+                if row and json.loads(row['config']).get('repeat') == 'once':
+                    self.db.execute("UPDATE schedules SET state='completed' WHERE id=? AND state='active'", (ident,))
 
 
 def validate_token(ident):
     if not isinstance(ident, str) or not re.fullmatch('[0-9a-f]{16}', ident):
         raise ValueError('invalid_schedule_id')
     return ident
+
+
+def reminder_config(data, targets, clock):
+    fields = {'channel_id', 'content', 'reactions', 'mention_roles', 'mention_users'}
+    if not isinstance(data, dict) or set(data) - fields - {'repeat', 'run_at', 'weekday', 'hour', 'minute'}:
+        raise ValueError('invalid_reminder_fields')
+    repeat = data.get('repeat')
+    if repeat not in {'once', 'daily', 'weekly'}:
+        raise ValueError('invalid_reminder_repeat')
+    payload = message_data({k: v for k, v in data.items() if k in fields}, targets)
+    if payload['forum']:
+        raise ValueError('reminders_require_message_channel')
+    config = {'mode': 'reminder', 'repeat': repeat, 'timezone': 'Asia/Seoul',
+              'channel_id': payload['channel_id'], 'content': payload['content'],
+              'reactions': payload['reactions'], 'mention_roles': payload['allowed_mentions']['roles'],
+              'mention_users': payload['allowed_mentions']['users']}
+    if repeat == 'once':
+        if set(data) & {'weekday', 'hour', 'minute'} or not isinstance(data.get('run_at'), str):
+            raise ValueError('reminder_run_at_required')
+        try:
+            when = datetime.fromisoformat(data['run_at'])
+        except ValueError:
+            raise ValueError('invalid_reminder_time') from None
+        if when.tzinfo is None or not clock + 60 <= when.timestamp() <= clock + 366 * 86400:
+            raise ValueError('reminder_time_must_be_future_with_timezone')
+        config['run_at'] = when.astimezone(ZONE).isoformat()
+    else:
+        if 'run_at' in data or repeat == 'daily' and 'weekday' in data:
+            raise ValueError('invalid_reminder_clock_fields')
+        for name, maximum in [('hour', 23), ('minute', 59)] + ([('weekday', 6)] if repeat == 'weekly' else []):
+            if type(data.get(name)) is not int or not 0 <= data[name] <= maximum:
+                raise ValueError('invalid_reminder_clock')
+            config[name] = data[name]
+    return config
 
 
 def config_from_reference(store, actor, data, targets):
@@ -210,11 +264,13 @@ def invoke(params, *, context=None, get=discord_get, path='/opt/data/pm-workspac
             request = params.get('request_id')
             if not isinstance(request, str) or not re.fullmatch('[A-Za-z0-9_-]{1,100}', request):
                 raise ValueError('request_id_required')
-            config = config_from_reference(store, actor, data, targets)
+            config = (config_from_reference(store, actor, data, targets) if isinstance(data, dict) and 'reference_draft_id' in data
+                      else reminder_config(data, targets, time.time()))
             row = store.prepare_schedule(request, actor, origin, config, time.time())
             return {'ok': True, 'result': {'schedule_id': row['id'], 'preview': config,
                 'confirmation': '예약 ' + row['id'], 'expires_seconds': 900,
-                'instruction': '한 번 승인하면 이 정책·대상·시간으로 반복 발송해요. 매회 발송 승인은 받지 않아요. 안건은 매번 근거로 새로 고르고 마지막은 기타의견이에요. 예약중지 ID로 중지할 수 있어요.'}}
+                'instruction': ('한 번 승인하면 표시한 대상·본문·시간대로 알림을 발송해요. 임의 명령이나 AI 작업은 실행하지 않아요. 예약중지 ID로 중지할 수 있어요.'
+                    if config.get('mode') == 'reminder' else '한 번 승인하면 이 정책·대상·시간으로 반복 발송해요. 매회 발송 승인은 받지 않아요. 안건은 매번 근거로 새로 고르고 마지막은 기타의견이에요. 예약중지 ID로 중지할 수 있어요.')}}
         if not isinstance(data, dict) or set(data) != {'schedule_id'}:
             raise ValueError('schedule_id_only')
         ident = validate_token(data['schedule_id'])
@@ -324,8 +380,11 @@ def dispatch(store, workspace, engine, *, get=discord_get, write=discord_write, 
             authorize('send_message', platform='discord', guild_id=GUILD_ID, actor_id=row['actor'], get=get)
             targets = Targets(row['actor'], get)
             targets.check(config['channel_id'], reactions=bool(config['reactions']), read_history=True)
-            docs = evidence(config, workspace, get, refresh)
-            content, citations = generate(config, docs, engine, clock)
+            if config.get('mode') == 'reminder':
+                content, citations = config['content'], []
+            else:
+                docs = evidence(config, workspace, get, refresh)
+                content, citations = generate(config, docs, engine, clock)
             payload = message_data({k: config[k] for k in ('channel_id', 'reactions', 'mention_roles', 'mention_users')} | {'content': content}, targets)
             if dry_run:
                 results.append({'schedule_id': row['id'], 'preview': payload, 'citations': citations, 'sent': False})

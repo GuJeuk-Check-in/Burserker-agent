@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 import json
 
-NOTION_ROOT = "https://magical-sovereign-7b8.notion.site/3ecfffe60c2680338df5d659cd0f7bea"
+NOTION_ROOT = "https://magical-sovereign-7b8.notion.site/2f1fffe60c26809c9c2bc1f75aed7cdc"
 GITHUB_ORG = "GuJeuk-Check-in"
 
 

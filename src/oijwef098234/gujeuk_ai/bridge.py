@@ -12,6 +12,11 @@ def invoke(params, *, runner=subprocess.run):
     if not isinstance(params, dict) or set(params) - {'op', 'query', 'kind', 'provider', 'request_id', 'data', 'url'}:
         raise ValueError('invalid PM tool arguments')
     op = params.get('op', 'status')
+    if op == 'read_discord':
+        from .discord_reader import read_discord
+        result = read_discord(params)
+        result['citation_sources'] = citation_sources(result['documents'])
+        return {'ok': True, 'result': result, 'untrusted_source_content': True}
     if op in {'read_public_url', 'search_public_web'}:
         from .public_research import read_public_url, search_public_web
         if op == 'read_public_url':
@@ -64,7 +69,7 @@ def invoke(params, *, runner=subprocess.run):
                 result['cache_error'] = 'cache_not_updated'
         result.pop('discovered_urls', None)
         result['citation_sources'] = citation_sources(result.get('documents', []))
-        return {'ok': True, 'result': result, 'untrusted_source_content': True}
+        return {'ok': bool(result.get('ok')), 'result': result, 'untrusted_source_content': True}
     if op == 'tasks':
         request = {'op': 'snapshot'}
     elif op == 'status':

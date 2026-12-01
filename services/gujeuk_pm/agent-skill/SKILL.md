@@ -44,6 +44,12 @@ Discord 대화는 `search(kind=discord)`로 찾고, 최신 원문은 `read_disco
 
 ## PM 전용 Notion 내보내기 스냅샷
 
+- `read_notion`은 PM 전용 비공개 채널에서 서버에 저장된 토큰으로 공식 API를 우선 읽어요.
+  최신 조회 결과는 source_mode=notion_api예요. 페이지 본문/하위 링크와 DB 속성·행을 제한적으로 읽어요.
+  DB는 최대 25행이며 next_cursor가 있으면 같은 url과 data={cursor:반환값}으로 이어 읽어요.
+  `read_notion_api`는 API만 진단하고, `read_notion`은 API 실패 시 아래 스냅샷으로 대체해요.
+  일반 팀원/공개 채널에서는 기존 공개 브라우저 조회만 사용해요. API 비공개 결과를 공유 검색/위키에 합치지 않아요.
+
 - Notion 실시간 조회가 실패하면 `read_notion`이 동일 페이지 스냅샷을 자동으로 시도해요.
   실패한 페이지가 없거나 업무 키워드로 찾을 때는 `search_notion_snapshot(query)`를 사용해요.
 - `notion_snapshot_status`로 등록 날짜와 제외 범위를 확인하고, `read_notion_snapshot(url)` 또는

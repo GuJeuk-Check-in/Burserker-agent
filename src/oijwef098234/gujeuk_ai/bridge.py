@@ -61,17 +61,20 @@ def invoke(params, *, runner=subprocess.run):
     if op in {'channels', 'prepare_message', 'send_message'}:
         from .messaging import invoke as message
         return message(params)
-    if op == 'read_notion':
+    if op in {'read_notion', 'read_notion_api'}:
+        from .notion_api import attempt
         from .notion_reader import request_page
         from .sources import NOTION_ROOT
-        result = request_page('/opt/data/pm-workspace', params.get('url') or NOTION_ROOT)
-        if result.get('documents'):
-            try:
-                result['cache'] = _rpc({'op': 'record_notion_read', 'data': result}, runner)
-            except ValueError:
-                result['cache_error'] = 'cache_not_updated'
+        result = attempt(params, required=op == 'read_notion_api')
+        if result is None:
+            result = request_page('/opt/data/pm-workspace', params.get('url') or NOTION_ROOT)
+            if result.get('documents'):
+                try:
+                    result['cache'] = _rpc({'op': 'record_notion_read', 'data': result}, runner)
+                except ValueError:
+                    result['cache_error'] = 'cache_not_updated'
         result.pop('discovered_urls', None)
-        if not result.get('ok'):
+        if not result.get('ok') and op != 'read_notion_api':
             from .notion_snapshot import invoke as snapshot
             from .access import AccessDenied
             try:
@@ -83,7 +86,7 @@ def invoke(params, *, runner=subprocess.run):
             else:
                 if fallback.get('documents'):
                     result = fallback | {'ok': True, 'snapshot_fallback': True, 'live_read_failed': True,
-                                         'live_failure': {key: result[key] for key in ('error', 'coverage') if key in result}}
+                                         'live_failure': {key: result[key] for key in ('error', 'coverage', 'http_status', 'source_mode') if key in result}}
                 else:
                     result['snapshot_fallback'] = 'snapshot_page_not_found'
         result['citation_sources'] = citation_sources(result.get('documents', []))

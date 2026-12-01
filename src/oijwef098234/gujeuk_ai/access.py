@@ -12,7 +12,7 @@ READ_OPS = frozenset({'status', 'tasks', 'search', 'read_notion', 'wiki_search',
                       'read_public_url', 'search_public_web', 'read_discord'})
 WRITE_OPS = frozenset({'create', 'propose', 'prepare_message', 'send_message',
                        'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule'})
-PM_READ_OPS = frozenset({'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot'})
+PM_READ_OPS = frozenset({'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'read_notion_api'})
 DENIED = '업무 변경은 구즉 PM 또는 법동 PM 역할이 있는 분만 요청할 수 있어요.'
 
 
@@ -56,7 +56,7 @@ def authorize(op, *, platform, guild_id, actor_id, get=discord_get):
         raise AccessDenied('팀 구성원만 사용할 수 있어요.')
     roles = frozenset(str(r) for r in member.get('roles', []))
     if op in PM_READ_OPS and not roles & PM_ROLE_IDS:
-        raise AccessDenied('Notion 내보내기 스냅샷은 구즉 PM 또는 법동 PM만 조회할 수 있어요.')
+        raise AccessDenied('비공개 Notion 자료는 구즉 PM 또는 법동 PM만 조회할 수 있어요.')
     if op in WRITE_OPS and not roles & PM_ROLE_IDS:
         raise AccessDenied(DENIED)
     return roles
@@ -83,7 +83,7 @@ def filter_evidence(result, roles, actor_id, *, get=discord_get):
     channels, role_rows = {}, None
     def visible(doc):
         nonlocal role_rows
-        if doc.get('source_mode') == 'notion_export_snapshot' and not roles & PM_ROLE_IDS:
+        if (doc.get('visibility') == 'pm_only' or doc.get('source_mode') in {'notion_export_snapshot', 'notion_api'}) and not roles & PM_ROLE_IDS:
             return False
         parsed = urlparse(doc.get('url', ''))
         if doc.get('kind') != 'discord' and parsed.hostname not in {'discord.com', 'www.discord.com', 'discordapp.com'}:

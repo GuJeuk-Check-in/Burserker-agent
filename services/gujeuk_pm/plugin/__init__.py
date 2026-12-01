@@ -28,7 +28,10 @@ def register(ctx):
             'minutes_draft는 실제 검색 원문 중 요청자가 볼 수 있는 자료만으로 한국어 회의록 초안을 만들어요. '
             'kind는 discord 또는 notion이고 query는 회의 키워드예요. 명시된 결정과 제안을 구분하고 각 문장에 출처를 붙여요. '
             '업무/인물 질문은 wiki_search와 원문 search를 함께 확인하고, 인물 성격/민감정보를 추측하지 마세요. '
-            'read_notion은 공개 팀 Notion URL을 지금 직접 읽고 본문과 제목 있는 하위 links를 반환해요. '
+            'read_notion은 PM 전용 비공개 채널에서 공식 Notion API(저장된 토큰)를 우선 사용해 최신 본문·DB를 읽어요. '
+            'API 자료는 PM 전용이며 공유 검색·위키에 저장하거나 공개 채널로 복사하지 마세요. 일반 채널은 기존 공개 웹 조회만 가능해요. '
+            'read_notion_api는 API만 직접 확인하며 실패 시 HTTP 상태를 반환해요. API 실패 시 read_notion은 날짜 있는 스냅샷으로 대체해요. '
+            'API DB는 25행씩 읽고 next_cursor가 있으면 같은 url과 data={cursor:반환값}으로 이어 읽어요. '
             'url을 생략하면 팀 홈(청소년 문화의 집 서비스)을 읽어요. 문서 위치/명세서 질문에는 read_notion으로 '
             '시작점을 읽고 반환된 links 중 해당 기능/API 문서 URL을 다시 read_notion으로 열어요. '
             '검색에 없다고 원문도 없다고 하거나 이미 받은 링크를 다시 요청하지 마세요. '
@@ -78,8 +81,8 @@ def register(ctx):
         'parameters': {
             'type': 'object', 'additionalProperties': False,
             'properties': {
-                'op': {'type': 'string', 'enum': ['status', 'tasks', 'search', 'read_notion', 'read_discord', 'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'wiki_search', 'wiki_status', 'public_menu', 'meal_suggest', 'minutes_draft', 'search_public_web', 'read_public_url', 'create', 'propose', 'channels', 'prepare_message', 'send_message', 'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule']},
-                'url': {'type': 'string', 'description': 'read_notion용 공개 팀 Notion URL, read_discord용 구즉 메시지 링크 또는 read_public_url용 공개 HTTPS URL'},
+                'op': {'type': 'string', 'enum': ['status', 'tasks', 'search', 'read_notion', 'read_notion_api', 'read_discord', 'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'wiki_search', 'wiki_status', 'public_menu', 'meal_suggest', 'minutes_draft', 'search_public_web', 'read_public_url', 'create', 'propose', 'channels', 'prepare_message', 'send_message', 'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule']},
+                'url': {'type': 'string', 'description': '팀 Notion 공개 URL 또는 PM 전용 API 조회용 notion.so 페이지/DB URL, 구즉 메시지 링크 또는 공개 HTTPS URL'},
                 'query': {'type': 'string'},
                 'provider': {'type': 'string', 'enum': ['all', 'bbq', 'mcdonalds', 'bonif']},
                 'kind': {'type': 'string', 'enum': ['', 'notion', 'discord', 'github', 'figma']},

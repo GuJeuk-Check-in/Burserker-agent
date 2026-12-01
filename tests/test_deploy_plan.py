@@ -223,6 +223,17 @@ def test_readiness_requires_fresh_discord_connected_status(monkeypatch):
         module.wait_ready(['hermes'], 30, timeout=2)
 
 
+@pytest.mark.parametrize('state,job,expected', [('exited','inactive',True),
+    ('exited','active',False),('paused','inactive',False),('restarting','inactive',False),
+    ('running','inactive',False),('','inactive',False)])
+def test_explicit_rollout_of_stopped_gateway_is_idle_only_without_jobs(state,job,expected,monkeypatch):
+    module=load('deploy')
+    def stopped():raise subprocess.CalledProcessError(1,'docker exec')
+    monkeypatch.setattr(module,'gateway_status',stopped)
+    monkeypatch.setattr(module,'run',lambda args,**kwargs:SimpleNamespace(stdout=state if args[0]=='docker' else job))
+    assert module.gateway_idle() is expected
+
+
 def test_real_compose_config_keeps_service_specific_mounts(tmp_path, monkeypatch):
     if not shutil.which('docker'):
         pytest.skip('Docker Compose available in CI; no Docker daemon needed')

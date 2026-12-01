@@ -41,7 +41,15 @@ def gateway_status():
 
 def gateway_idle():
     try:
-        status=gateway_status()
+        try:
+            status=gateway_status()
+        except (subprocess.SubprocessError, ValueError, OSError):
+            # An explicitly requested rollout may resume a fully stopped gateway.
+            # Missing/paused/restarting containers are NOT assumed idle.
+            state=run(['docker','inspect','--format','{{.State.Status}}','gujeuk-pm-hermes'],
+                      capture_output=True,text=True,timeout=10).stdout.strip()
+            if state!='exited':return False
+            status={'active':0}
         jobs = [run(['systemctl','show',name,'-p','ActiveState','--value'],
                     capture_output=True,text=True,timeout=5).stdout.strip()
                 for name in ('burserker-wiki.service', 'gujeuk-pm-analysis.service', 'gujeuk-pm-backup.service')]

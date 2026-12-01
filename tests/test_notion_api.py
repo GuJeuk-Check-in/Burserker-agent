@@ -54,7 +54,8 @@ def test_read_root_links_nested_and_live_provenance():
 
 
 @pytest.mark.parametrize('page_status',[400,404])
-def test_database_scope_query_dates_and_continuation(page_status):
+@pytest.mark.parametrize('cursor',[CHILD,'opaque:cursor/with+padding==','{"next":"opaque cursor"}'])
+def test_database_scope_query_dates_and_continuation(page_status,cursor):
     row = resource(CHILD)
     row['properties']['기한']={'type':'date','date':{'start':'2026-12-01','end':None}}
     row['properties']['email']={'type':'rich_text','rich_text':[{'plain_text':'private personal field'}]}
@@ -63,12 +64,12 @@ def test_database_scope_query_dates_and_continuation(page_status):
                             '제목':{'type':'title','title':{}}}
     c = client({'pages/'+DB:n.APIError('not_found',page_status),
         'databases/'+DB:database,
-        'databases/'+DB+'/query':{'results':[row], 'has_more':True,'next_cursor':CHILD}})
-    r=n.read_page('https://www.notion.so/'+DB,client=c,cursor=CHILD)
-    assert r['ok'] and r['next_cursor']==CHILD and not r['complete']
+        'databases/'+DB+'/query':{'results':[row], 'has_more':True,'next_cursor':cursor}})
+    r=n.read_page('https://www.notion.so/'+DB,client=c,cursor=cursor)
+    assert r['ok'] and r['next_cursor']==cursor and not r['complete']
     assert '2026-12-01' in r['documents'][0]['content']
     assert 'private personal' not in r['documents'][0]['content']
-    assert c.calls_seen[-1][1]=={'page_size':25,'start_cursor':CHILD}
+    assert c.calls_seen[-1][1]=={'page_size':25,'start_cursor':cursor}
 
 
 def test_outside_root_denied_before_body():

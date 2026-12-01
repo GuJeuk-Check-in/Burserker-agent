@@ -164,7 +164,9 @@ def read_page(url=NOTION_ROOT, *, token_file=TOKEN_FILE, client=None, cursor=Non
     ident = page_id(url)
     if parsed.scheme != 'https' or parsed.netloc not in {urlsplit(NOTION_ROOT).netloc, 'www.notion.so', 'notion.so'} or not ident:
         raise ValueError('invalid_team_notion_url')
-    if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200 or not re.fullmatch(r'[a-zA-Z0-9_-]+', cursor)):
+    # Notion cursors are opaque strings, not UUIDs. Pass through JSON, never URL/shell.
+    if cursor is not None and (not isinstance(cursor, str) or not cursor or len(cursor) > 4096
+                               or any(ord(char) < 32 or ord(char) == 127 for char in cursor)):
         raise ValueError('invalid_notion_cursor')
     try:
         client = client or Client(load_token(token_file))

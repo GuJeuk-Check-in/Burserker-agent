@@ -59,7 +59,7 @@ class Client:
         self.resources = {}
 
     def call(self, endpoint, data=None):
-        if not re.fullmatch(r'(?:pages/[a-f0-9]{32}|databases/[a-f0-9]{32}(?:/query)?|blocks/[a-f0-9]{32}/children\?page_size=100)', endpoint):
+        if not re.fullmatch(r'(?:pages/[a-f0-9]{32}|databases/[a-f0-9]{32}(?:/query)?|blocks/[a-f0-9]{32}(?:/children\?page_size=100)?)', endpoint):
             raise APIError('notion_api_invalid_endpoint')
         if data is not None and not endpoint.endswith('/query'):
             raise APIError('notion_api_write_forbidden')
@@ -104,19 +104,27 @@ class Client:
         return self.resources[ident]
 
     def scoped(self, ident):
-        current, visited = ident, set()
+        current, visited, block_parent = ident, set(), False
         for _ in range(12):
             if current in visited:
                 break
             visited.add(current)
-            resource = self.resource(current)
+            if block_parent and current != ROOT_ID:
+                # Pages in columns/toggles have a block parent, not a page parent.
+                # Walk metadata only; do not open bodies before proving ancestry.
+                resource = self.call('blocks/' + current)
+                if resource.get('object') != 'block' or resource.get('archived') or resource.get('in_trash'):
+                    raise APIError('notion_api_resource_unavailable')
+            else:
+                resource = self.resource(current)
             title = title_of(resource)
             if PRIVATE_PATH.search(title) or PRIVATE_FIELD.search(title):
                 raise APIError('notion_api_sensitive_resource_excluded')
             if current == ROOT_ID:
                 return self.resource(ident)
             parent = resource.get('parent', {})
-            current = notion_id(parent.get('page_id') or parent.get('database_id') or '')
+            current = notion_id(parent.get('page_id') or parent.get('database_id') or parent.get('block_id') or '')
+            block_parent = bool(parent.get('block_id'))
             if not current:
                 break
         raise APIError('notion_api_outside_team_root')
@@ -127,6 +135,9 @@ def rich(items):
 
 
 def title_of(resource):
+    if resource.get('object') == 'block':
+        value = resource.get(resource.get('type'), {})
+        return str(value.get('title', ''))[:500]
     if resource.get('object') == 'database':
         return rich(resource.get('title', []))[:500]
     return next((rich(value.get('title', []))[:500] for value in resource.get('properties', {}).values()

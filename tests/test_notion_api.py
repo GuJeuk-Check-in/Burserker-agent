@@ -79,6 +79,32 @@ def test_outside_root_denied_before_body():
     assert len(c.calls_seen)==1
 
 
+def test_block_parent_columns_reach_root_before_reading_body():
+    first,second='d'*32,'e'*32
+    c=client({'pages/'+CHILD:resource(CHILD,parent={'type':'block_id','block_id':first}),
+        'blocks/'+first:{'object':'block','id':first,'type':'column','parent':{'block_id':second}},
+        'blocks/'+second:{'object':'block','id':second,'type':'column_list','parent':{'page_id':n.ROOT_ID}},
+        'blocks/'+CHILD+'/children?page_size=100':{'results':[paragraph()]}})
+    r=n.read_page('https://www.notion.so/'+CHILD,client=c)
+    assert r['ok']
+    assert [endpoint for endpoint,_ in c.calls_seen]==['pages/'+CHILD,'blocks/'+first,
+        'blocks/'+second,'blocks/'+CHILD+'/children?page_size=100']
+
+
+@pytest.mark.parametrize('case',['outside','cycle','archived','sensitive'])
+def test_block_parent_denial_never_reads_body(case):
+    parent='d'*32
+    block={'object':'block','id':parent,'type':'column','parent':{'workspace':True}}
+    if case=='cycle':block['parent']={'block_id':parent}
+    if case=='archived':block['archived']=True
+    if case=='sensitive':
+        block.update(type='child_page',child_page={'title':'.env'},parent={'page_id':n.ROOT_ID})
+    c=client({'pages/'+CHILD:resource(CHILD,parent={'block_id':parent}),'blocks/'+parent:block})
+    r=n.read_page('https://www.notion.so/'+CHILD,client=c)
+    assert not r['ok']
+    assert all('/children' not in endpoint for endpoint,_ in c.calls_seen)
+
+
 @pytest.mark.parametrize('status',[400,401,403,404,429,500])
 def test_api_error_sanitized_and_no_automatic_retry(status):
     calls=[]

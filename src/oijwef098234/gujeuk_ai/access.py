@@ -12,6 +12,7 @@ READ_OPS = frozenset({'status', 'tasks', 'search', 'read_notion', 'wiki_search',
                       'read_public_url', 'search_public_web', 'read_discord'})
 WRITE_OPS = frozenset({'create', 'propose', 'prepare_message', 'send_message',
                        'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule'})
+PM_READ_OPS = frozenset({'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot'})
 DENIED = '업무 변경은 구즉 PM 또는 법동 PM 역할이 있는 분만 요청할 수 있어요.'
 
 
@@ -46,7 +47,7 @@ def authorize(op, *, platform, guild_id, actor_id, get=discord_get):
     """
     if platform != 'discord' or guild_id != GUILD_ID or not actor_id or not actor_id.isdecimal():
         raise AccessDenied('이 도구는 구즉 서버의 팀 업무 질문에만 사용할 수 있어요.')
-    if op not in READ_OPS | WRITE_OPS:
+    if op not in READ_OPS | WRITE_OPS | PM_READ_OPS:
         raise AccessDenied('승인·삭제·서버 명령은 이 도구에서 실행할 수 없어요.')
     member = get(f'/guilds/{GUILD_ID}/members/{actor_id}')
     if not isinstance(member, dict) or str(member.get('user', {}).get('id', '')) != actor_id:
@@ -54,6 +55,8 @@ def authorize(op, *, platform, guild_id, actor_id, get=discord_get):
     if member.get('user', {}).get('bot') or member.get('pending'):
         raise AccessDenied('팀 구성원만 사용할 수 있어요.')
     roles = frozenset(str(r) for r in member.get('roles', []))
+    if op in PM_READ_OPS and not roles & PM_ROLE_IDS:
+        raise AccessDenied('Notion 내보내기 스냅샷은 구즉 PM 또는 법동 PM만 조회할 수 있어요.')
     if op in WRITE_OPS and not roles & PM_ROLE_IDS:
         raise AccessDenied(DENIED)
     return roles
@@ -80,6 +83,8 @@ def filter_evidence(result, roles, actor_id, *, get=discord_get):
     channels, role_rows = {}, None
     def visible(doc):
         nonlocal role_rows
+        if doc.get('source_mode') == 'notion_export_snapshot' and not roles & PM_ROLE_IDS:
+            return False
         parsed = urlparse(doc.get('url', ''))
         if doc.get('kind') != 'discord' and parsed.hostname not in {'discord.com', 'www.discord.com', 'discordapp.com'}:
             return True

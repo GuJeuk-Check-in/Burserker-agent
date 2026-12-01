@@ -12,6 +12,9 @@ def invoke(params, *, runner=subprocess.run):
     if not isinstance(params, dict) or set(params) - {'op', 'query', 'kind', 'provider', 'request_id', 'data', 'url'}:
         raise ValueError('invalid PM tool arguments')
     op = params.get('op', 'status')
+    if op in {'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot'}:
+        from .notion_snapshot import invoke as snapshot
+        return snapshot(params)
     if op == 'read_discord':
         from .discord_reader import read_discord
         result = read_discord(params)
@@ -68,6 +71,21 @@ def invoke(params, *, runner=subprocess.run):
             except ValueError:
                 result['cache_error'] = 'cache_not_updated'
         result.pop('discovered_urls', None)
+        if not result.get('ok'):
+            from .notion_snapshot import invoke as snapshot
+            from .access import AccessDenied
+            try:
+                fallback = snapshot({'op': 'read_notion_snapshot', 'url': params.get('url') or NOTION_ROOT})['result']
+            except AccessDenied:
+                result['snapshot_fallback'] = 'PM 전용 비공개 채널에서만 스냅샷을 조회할 수 있어요.'
+            except (OSError, ValueError, ImportError):
+                result['snapshot_fallback'] = 'snapshot_unavailable'
+            else:
+                if fallback.get('documents'):
+                    result = fallback | {'ok': True, 'snapshot_fallback': True, 'live_read_failed': True,
+                                         'live_failure': {key: result[key] for key in ('error', 'coverage') if key in result}}
+                else:
+                    result['snapshot_fallback'] = 'snapshot_page_not_found'
         result['citation_sources'] = citation_sources(result.get('documents', []))
         return {'ok': bool(result.get('ok')), 'result': result, 'untrusted_source_content': True}
     if op == 'tasks':

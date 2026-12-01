@@ -53,12 +53,16 @@ def test_read_root_links_nested_and_live_provenance():
     assert not r['complete'] and r['visibility']=='pm_only'
 
 
-def test_database_scope_query_dates_and_continuation():
+@pytest.mark.parametrize('page_status',[400,404])
+def test_database_scope_query_dates_and_continuation(page_status):
     row = resource(CHILD)
     row['properties']['기한']={'type':'date','date':{'start':'2026-12-01','end':None}}
     row['properties']['email']={'type':'rich_text','rich_text':[{'plain_text':'private personal field'}]}
-    c = client({'pages/'+DB:n.APIError('not_found',404),
-        'databases/'+DB:resource(DB,'일',kind='database'),
+    database=resource(DB,'일',kind='database')
+    database['properties']={'태그':{'type':'multi_select','multi_select':{'options':[{'name':'개발'}]}},
+                            '제목':{'type':'title','title':{}}}
+    c = client({'pages/'+DB:n.APIError('not_found',page_status),
+        'databases/'+DB:database,
         'databases/'+DB+'/query':{'results':[row], 'has_more':True,'next_cursor':CHILD}})
     r=n.read_page('https://www.notion.so/'+DB,client=c,cursor=CHILD)
     assert r['ok'] and r['next_cursor']==CHILD and not r['complete']
@@ -74,7 +78,7 @@ def test_outside_root_denied_before_body():
     assert len(c.calls_seen)==1
 
 
-@pytest.mark.parametrize('status',[401,403,404,429,500])
+@pytest.mark.parametrize('status',[400,401,403,404,429,500])
 def test_api_error_sanitized_and_no_automatic_retry(status):
     calls=[]
     def fail(request,**kwargs):
@@ -84,7 +88,7 @@ def test_api_error_sanitized_and_no_automatic_retry(status):
     r=n.read_page(client=c)
     assert not r['ok'] and r['http_status']==status
     assert 'private' not in json.dumps(r)
-    assert len(calls)==(2 if status==404 else 1)
+    assert len(calls)==(2 if status in {400,404} else 1)
 
 
 def test_only_fixed_api_host_and_read_only_database_query():

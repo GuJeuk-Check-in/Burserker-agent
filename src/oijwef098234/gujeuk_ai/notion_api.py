@@ -94,7 +94,8 @@ class Client:
             try:
                 result = self.call('pages/' + ident)
             except APIError as error:
-                if error.status != 404:
+                # Notion returns 400 (wrong object type) for database IDs on /pages.
+                if error.status not in {400, 404}:
                     raise
                 result = self.call('databases/' + ident)
             if result.get('object') not in {'page', 'database'} or result.get('archived') or result.get('in_trash'):
@@ -133,6 +134,9 @@ def title_of(resource):
 
 
 def properties(resource):
+    # A database's properties describe its schema, not row property values.
+    if resource.get('object') == 'database':
+        return title_of(resource)
     lines = []
     for key, value in resource.get('properties', {}).items():
         if PRIVATE_FIELD.search(key) or CREDENTIAL_FIELD.search(key) or not isinstance(value, dict):

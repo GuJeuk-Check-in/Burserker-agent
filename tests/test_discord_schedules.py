@@ -263,3 +263,23 @@ def test_requester_history_rights_separate_from_view_and_bot_rights(setup, durin
     assert run(setup)[0]['error'] == 'AccessDenied'
     assert not fake.calls
     assert bool(engine.prompts) is during_generation
+
+
+def test_review_meeting_only_posts_in_request_thread(setup, monkeypatch):
+    from oijwef098234.gujeuk_ai import notion_snapshot
+    fake, engine, workspace, store, config, old = setup
+    row = store.prepare_schedule('review', '123', '321', config | {'review_each_time': True}, CLOCK-60)
+    store.activate(row['id'], '123', '321', 'review-approved', CLOCK-60)
+    monkeypatch.setattr(notion_snapshot, 'private_delivery', lambda ctx, get: None)
+    def get(path):
+        data = fake.get(path)
+        if path == '/channels/321/messages/777':
+            data['embeds'] = fake.calls[-1][2]['embeds']
+        return data
+    result = s.dispatch(store, workspace, engine, get=get, write=fake.write, clock=CLOCK)
+    assert result[0]['state'] == 'sent'
+    assert [call[1] for call in fake.calls] == ['/channels/321/messages']
+    token = fake.calls[0][2]['content'].split('발송 ')[1].split('`')[0]
+    draft = store.claim(token, '123', '321')
+    assert json.loads(draft['payload'])['channel_id'] == '456'
+    assert json.loads(draft['payload'])['content'] == fake.calls[0][2]['embeds'][0]['description']

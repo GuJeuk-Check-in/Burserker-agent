@@ -13,6 +13,10 @@ def register(ctx):
     schema = {
         'name': 'gujeuk_pm',
         'description': (
+            'PM 전용 대화에서 요청 처리 전에 pm_preferences로 팀 규칙을 읽어 답변에 적용하세요. 역할·공개 범위·발송 확인은 항상 지켜요. '
+            '서버 소유자가 앞으로의 동작을 명시적으로 바꾸면 save_pm_preference data={key:규칙이름,text:이번 메시지에서 규칙 원문 그대로}로 저장해요. '
+            '같은 이름이면 교체해요. 규칙 이름을 지정해 삭제하면 remove_pm_preference data={key:규칙이름}. 저장 후 이름을 알려줘요. '
+            '예약 변경은 별도로 실제 예약 도구를 호출해요. 회의 공지를 매번 승인받으라는 요청은 prepare_schedule에서 review_each_time=true로 준비해요. '
             '구즉 업무 자료를 실제 조회해요. 연결 안 됐다고 답하기 전에 status로 수집 상태를 확인하세요. '
             'tasks는 앱 태스크, search는 수집한 Notion/Discord/GitHub/Figma 원문 키워드 검색이에요. '
             'Discord 대화 질문에는 search(kind=discord)로 찾고 최신 내용/원문 링크 확인에는 read_discord를 사용해요. '
@@ -81,7 +85,7 @@ def register(ctx):
         'parameters': {
             'type': 'object', 'additionalProperties': False,
             'properties': {
-                'op': {'type': 'string', 'enum': ['status', 'tasks', 'search', 'read_notion', 'read_notion_api', 'read_discord', 'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'wiki_search', 'wiki_status', 'public_menu', 'meal_suggest', 'minutes_draft', 'search_public_web', 'read_public_url', 'create', 'propose', 'channels', 'prepare_message', 'send_message', 'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule']},
+                'op': {'type': 'string', 'enum': ['pm_preferences', 'save_pm_preference', 'remove_pm_preference', 'status', 'tasks', 'search', 'read_notion', 'read_notion_api', 'read_discord', 'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'wiki_search', 'wiki_status', 'public_menu', 'meal_suggest', 'minutes_draft', 'search_public_web', 'read_public_url', 'create', 'propose', 'channels', 'prepare_message', 'send_message', 'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule']},
                 'url': {'type': 'string', 'description': '팀 Notion 공개 URL 또는 PM 전용 API 조회용 notion.so 페이지/DB URL, 구즉 메시지 링크 또는 공개 HTTPS URL'},
                 'query': {'type': 'string'},
                 'provider': {'type': 'string', 'enum': ['all', 'bbq', 'mcdonalds', 'bonif']},
@@ -124,5 +128,7 @@ def register(ctx):
                                'message': 'PM 조회에 실패했어요. 수집 상태와 항목 버전을 확인하세요.'}, ensure_ascii=False)
 
     schema['description'] += '\n' + REPLY_POLICY
+    from oijwef098234.gujeuk_ai.preferences import turn_context
+    ctx.register_hook('pre_llm_call', turn_context)
     ctx.register_tool(name='gujeuk_pm', toolset='gujeuk_pm', schema=schema, handler=handle,
                       description=schema['description'])

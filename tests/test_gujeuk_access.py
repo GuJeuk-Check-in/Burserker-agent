@@ -64,7 +64,7 @@ def test_plugin_checks_before_invoking_writer(monkeypatch):
     module=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     registered=[]
-    module.register(SimpleNamespace(register_tool=lambda **kw:registered.append(kw)))
+    module.register(SimpleNamespace(register_hook=lambda *args: None, register_tool=lambda **kw:registered.append(kw)))
     def deny(op):raise access.AccessDenied(access.DENIED)
     monkeypatch.setattr(access,'authorize_session',deny)
     monkeypatch.setattr(bridge,'invoke',lambda _:pytest.fail('writer must not run'))

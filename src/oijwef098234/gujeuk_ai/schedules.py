@@ -212,8 +212,11 @@ def reminder_config(data, targets, clock):
 
 
 def config_from_reference(store, actor, data, targets):
-    if not isinstance(data, dict) or set(data) - {'reference_draft_id', 'policy', 'weekday', 'hour', 'minute'}:
+    if not isinstance(data, dict) or set(data) - {'reference_draft_id', 'policy', 'weekday', 'hour', 'minute', 'review_each_time'}:
         raise ValueError('invalid_schedule_fields')
+    review = data.get('review_each_time', False)
+    if type(review) is not bool:
+        raise ValueError('invalid_review_mode')
     seed, receipt = store.sent_reference(validate_token(data.get('reference_draft_id')), actor)
     targets.check(seed['channel_id'], reactions=bool(seed['reactions']), read_history=True)
     message = targets.get(f'/channels/{seed["channel_id"]}/messages/{snowflake(receipt["message_id"])}')
@@ -231,7 +234,7 @@ def config_from_reference(store, actor, data, targets):
     clock = {k: data.get(k, default) for k, default in [('weekday', 1), ('hour', 12), ('minute', 0)]}
     if any(type(clock[k]) is not int or not 0 <= clock[k] <= maximum for k, maximum in [('weekday', 6), ('hour', 23), ('minute', 59)]):
         raise ValueError('invalid_weekly_clock')
-    return {**clock, 'timezone': 'Asia/Seoul', 'channel_id': seed['channel_id'], 'intro': intro,
+    return {**({'review_each_time': True} if review else {}), **clock, 'timezone': 'Asia/Seoul', 'channel_id': seed['channel_id'], 'intro': intro,
             'mention_roles': seed['allowed_mentions']['roles'], 'mention_users': seed['allowed_mentions']['users'],
             'reactions': seed['reactions'], 'policy': policy, 'reference_draft_id': data['reference_draft_id']}
 
@@ -266,11 +269,17 @@ def invoke(params, *, context=None, get=discord_get, path='/opt/data/pm-workspac
                 raise ValueError('request_id_required')
             config = (config_from_reference(store, actor, data, targets) if isinstance(data, dict) and 'reference_draft_id' in data
                       else reminder_config(data, targets, time.time()))
+            if config.get('review_each_time'):
+                from .notion_snapshot import private_delivery
+                private_delivery(context, get)
+                targets.check(origin, read_history=True)
+                if origin == config['channel_id']:
+                    raise ValueError('select_separate_review_channel')
             row = store.prepare_schedule(request, actor, origin, config, time.time())
             return {'ok': True, 'result': {'schedule_id': row['id'], 'preview': config,
                 'confirmation': '예약 ' + row['id'], 'expires_seconds': 900,
                 'instruction': ('한 번 승인하면 표시한 대상·본문·시간대로 알림을 발송해요. 임의 명령이나 AI 작업은 실행하지 않아요. 예약중지 ID로 중지할 수 있어요.'
-                    if config.get('mode') == 'reminder' else '한 번 승인하면 이 정책·대상·시간으로 반복 발송해요. 매회 발송 승인은 받지 않아요. 안건은 매번 근거로 새로 고르고 마지막은 기타의견이에요. 예약중지 ID로 중지할 수 있어요.')}}
+                    if config.get('mode') == 'reminder' else '예약 시간에 이 대화로 초안과 확인 문구를 보내요. 매회 직접 승인하면 대상 채널에 발송해요.' if config.get('review_each_time') else '한 번 승인하면 이 정책·대상·시간으로 반복 발송해요. 매회 발송 승인은 받지 않아요. 안건은 매번 근거로 새로 고르고 마지막은 기타의견이에요. 예약중지 ID로 중지할 수 있어요.')}}
         if not isinstance(data, dict) or set(data) != {'schedule_id'}:
             raise ValueError('schedule_id_only')
         ident = validate_token(data['schedule_id'])
@@ -396,6 +405,16 @@ def dispatch(store, workspace, engine, *, get=discord_get, write=discord_write, 
             elapsed = time.monotonic() - started
             if elapsed > 240 or clock + elapsed - when > 1800:
                 raise ValueError('generation_deadline_exceeded')
+            if config.get('review_each_time'):
+                from .notion_snapshot import private_delivery
+                origin = row['origin']
+                private_delivery({'actor_id': row['actor'], 'chat_id': origin}, get)
+                targets.check(origin, read_history=True)
+                draft = store.prepare(f'review-{row["id"]}-{when}', row['actor'], origin, payload)
+                notice = f'게시할 채널 <#{config["channel_id"]}> · 아래 초안을 확인하고 15분 안에 `발송 {draft["token"]}`을 입력해 주세요.'
+                review = message_data({'channel_id': origin, 'content': notice}, targets)
+                review['embeds'] = [{'description': payload['content']}]
+                payload = review
             store.reserve_post(row['id'], when, lease, {'message': payload, 'citations': citations})
             nonce = hashlib.sha256(f'{row["id"]}:{when}'.encode()).hexdigest()[:24]
             receipt = deliver(payload, nonce, targets, get=get, write=write,
@@ -440,6 +459,12 @@ def main():
             authorize('send_message', platform='discord', guild_id=GUILD_ID, actor_id=actor)
             config = config_from_reference(store, actor, {'reference_draft_id': args.reference_draft_id}, Targets(actor, discord_get))
             # Idempotent command identity; different policy/target requires a new preview/approval.
+            if config.get('review_each_time'):
+                from .notion_snapshot import private_delivery
+                private_delivery(context, get)
+                targets.check(origin, read_history=True)
+                if origin == config['channel_id']:
+                    raise ValueError('select_separate_review_channel')
             row = store.prepare_schedule('owner-weekly:' + args.reference_draft_id, actor, 'owner-cli', config, time.time())
             store.activate(row['id'], actor, 'owner-cli', 'owner-cli:explicit-user-request', time.time())
             print(json.dumps(store.status(actor), ensure_ascii=False)); return

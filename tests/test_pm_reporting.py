@@ -16,7 +16,7 @@ def test_policy_reaches_actual_registered_tool():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     tools = []
-    module.register(SimpleNamespace(register_tool=lambda **kwargs: tools.append(kwargs)))
+    module.register(SimpleNamespace(register_hook=lambda *args: None, register_tool=lambda **kwargs: tools.append(kwargs)))
     assert REPLY_POLICY in tools[0]['schema']['description']
     assert '현재 상태 → 주요 제약 → 다음 확인' in REPLY_POLICY
     assert '날짜·일정 각각' in REPLY_POLICY and '미완료 업무 수가 아니에요' in REPLY_POLICY

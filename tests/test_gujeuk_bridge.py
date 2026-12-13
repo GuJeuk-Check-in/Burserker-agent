@@ -60,7 +60,7 @@ def test_plugin_registers_narrow_schema():
     module=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     registrations=[]
-    module.register(SimpleNamespace(register_tool=lambda **kwargs:registrations.append(kwargs)))
+    module.register(SimpleNamespace(register_hook=lambda *args: None, register_tool=lambda **kwargs:registrations.append(kwargs)))
     assert len(registrations)==1
     schema=registrations[0]['schema']
     assert schema['name']=='gujeuk_pm'

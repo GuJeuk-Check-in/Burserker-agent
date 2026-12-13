@@ -306,6 +306,8 @@ def deliver(payload, token, targets, *, get, write, finish):
     """Internal transport after caller's persistent reservation and authorization."""
     ident = payload['channel_id']
     body = {'content': payload['content'], 'allowed_mentions': payload['allowed_mentions']}
+    if 'embeds' in payload:
+        body['embeds'] = payload['embeds']
     try:
         if payload['forum']:
             response = write('POST', f'/channels/{ident}/threads',
@@ -317,6 +319,8 @@ def deliver(payload, token, targets, *, get, write, finish):
         confirmed = get(f'/channels/{ident}/messages/{message_id}')
         if (str(confirmed.get('author', {}).get('id')) != targets.me['id'] or confirmed.get('content') != payload['content']):
             raise DeliveryError('readback_not_confirmed')
+        if 'embeds' in payload and [e.get('description') for e in confirmed.get('embeds', [])] != [e['description'] for e in payload['embeds']]:
+            raise DeliveryError('review_preview_not_confirmed')
         receipt = {'message_id': message_id, 'channel_id': ident,
             'url': f'https://discord.com/channels/{GUILD_ID}/{ident}/{message_id}', 'reaction_errors': []}
     except Exception:

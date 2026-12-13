@@ -10,7 +10,7 @@ PM_ROLE_IDS = frozenset({'1573296642025595021', '1573296736544493619'})
 READ_OPS = frozenset({'status', 'tasks', 'search', 'read_notion', 'wiki_search', 'wiki_status',
                       'channels', 'public_menu', 'meal_suggest', 'minutes_draft',
                       'read_public_url', 'search_public_web', 'read_discord'})
-WRITE_OPS = frozenset({'create', 'propose', 'prepare_message', 'send_message',
+WRITE_OPS = frozenset({'pm_preferences', 'save_pm_preference', 'remove_pm_preference', 'create', 'propose', 'prepare_message', 'send_message',
                        'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule'})
 PM_READ_OPS = frozenset({'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'read_notion_api'})
 DENIED = '업무 변경은 구즉 PM 또는 법동 PM 역할이 있는 분만 요청할 수 있어요.'

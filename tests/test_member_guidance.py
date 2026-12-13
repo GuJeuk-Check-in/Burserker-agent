@@ -120,7 +120,7 @@ def test_member_minutes_draft_filters_private_evidence_before_writing(monkeypatc
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     registered = []
-    module.register(SimpleNamespace(register_tool=lambda **kw: registered.append(kw)))
+    module.register(SimpleNamespace(register_hook=lambda *args: None, register_tool=lambda **kw: registered.append(kw)))
     assert {'public_menu', 'meal_suggest', 'minutes_draft'} <= set(
         registered[0]['schema']['parameters']['properties']['op']['enum'])
     private = {'kind': 'discord', 'url': f'https://discord.com/channels/{access.GUILD_ID}/555/777',

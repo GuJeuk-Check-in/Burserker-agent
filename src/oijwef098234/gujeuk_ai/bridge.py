@@ -12,6 +12,9 @@ def invoke(params, *, runner=subprocess.run):
     if not isinstance(params, dict) or set(params) - {'op', 'query', 'kind', 'provider', 'request_id', 'data', 'url'}:
         raise ValueError('invalid PM tool arguments')
     op = params.get('op', 'status')
+    if op in {'pm_preferences', 'save_pm_preference', 'remove_pm_preference'}:
+        from .preferences import invoke as preferences
+        return preferences(params)
     if op in {'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot'}:
         from .notion_snapshot import invoke as snapshot
         return snapshot(params)

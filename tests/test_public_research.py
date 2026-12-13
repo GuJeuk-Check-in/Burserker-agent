@@ -141,7 +141,7 @@ def test_bridge_and_plugin_keep_member_authorization_before_web(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     registered = []
-    module.register(SimpleNamespace(register_tool=lambda **kw: registered.append(kw)))
+    module.register(SimpleNamespace(register_hook=lambda *args: None, register_tool=lambda **kw: registered.append(kw)))
     handler = registered[0]['handler']
     assert {'search_public_web', 'read_public_url'} <= set(
         registered[0]['schema']['parameters']['properties']['op']['enum'])

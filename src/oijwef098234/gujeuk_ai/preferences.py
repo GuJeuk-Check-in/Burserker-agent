@@ -40,6 +40,8 @@ def invoke(params, *, context=None, get=discord_get, path=PATH):
             raise ValueError('name_the_rule_to_remove')
     if path.is_symlink():
         raise ValueError('unsafe_rules_path')
+    if op == 'pm_preferences' and not path.exists():
+        return {'ok': True, 'result': {'rules': {}}}
     with closing(sqlite3.connect(path, isolation_level=None, timeout=10)) as db:
         path.chmod(0o600)
         db.execute('CREATE TABLE IF NOT EXISTS rules (name TEXT PRIMARY KEY, body TEXT NOT NULL)')

@@ -459,12 +459,6 @@ def main():
             authorize('send_message', platform='discord', guild_id=GUILD_ID, actor_id=actor)
             config = config_from_reference(store, actor, {'reference_draft_id': args.reference_draft_id}, Targets(actor, discord_get))
             # Idempotent command identity; different policy/target requires a new preview/approval.
-            if config.get('review_each_time'):
-                from .notion_snapshot import private_delivery
-                private_delivery(context, get)
-                targets.check(origin, read_history=True)
-                if origin == config['channel_id']:
-                    raise ValueError('select_separate_review_channel')
             row = store.prepare_schedule('owner-weekly:' + args.reference_draft_id, actor, 'owner-cli', config, time.time())
             store.activate(row['id'], actor, 'owner-cli', 'owner-cli:explicit-user-request', time.time())
             print(json.dumps(store.status(actor), ensure_ascii=False)); return

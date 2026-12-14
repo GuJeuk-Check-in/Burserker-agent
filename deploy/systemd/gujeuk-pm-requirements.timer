@@ -1,0 +1,7 @@
+[Unit]
+Description=Daily Gujeuk and Beopdong request sync at 09:00 Korea time
+[Timer]
+OnCalendar=*-*-* 00:00:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

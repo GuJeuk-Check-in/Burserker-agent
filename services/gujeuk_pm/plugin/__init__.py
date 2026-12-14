@@ -10,6 +10,7 @@ def register(ctx):
     from oijwef098234.gujeuk_ai.reporting import REPLY_POLICY
     from oijwef098234.gujeuk_ai.messaging import DeliveryError
     from oijwef098234.gujeuk_ai.access import AccessDenied
+    from oijwef098234.gujeuk_ai.notion_api import APIError
     schema = {
         'name': 'gujeuk_pm',
         'description': (
@@ -124,6 +125,9 @@ def register(ctx):
         except DeliveryError as error:
             return json.dumps({'ok': False, 'error': error.code,
                                'message': '발송 상태를 확인해 주세요. 결과 불명확이면 재발송하지 말고 실제 게시 여부부터 확인해요.'}, ensure_ascii=False)
+        except APIError as error:
+            return json.dumps({'ok': False, 'error': error.code, 'http_status': error.status,
+                               'message': 'Notion 요청 결과예요. 403이면 연결의 콘텐츠 추가·수정 권한과 DB 공유를 확인하세요.'}, ensure_ascii=False)
         except ValueError:
             return json.dumps({'ok': False, 'error': 'invalid_request',
                                'message': '입력·채널·초안 만료·발송 확인 상태를 확인해 주세요.'}, ensure_ascii=False)

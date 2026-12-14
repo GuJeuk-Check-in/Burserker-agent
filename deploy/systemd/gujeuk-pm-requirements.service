@@ -1,0 +1,8 @@
+[Unit]
+Description=Sync institution requests from changed Notion meeting minutes
+After=docker.service
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/usr/bin/docker exec --user hermes -e HOME=/opt/data -e PYTHONPATH=/release/src:/opt/hermes gujeuk-pm-hermes /opt/hermes/.venv/bin/python -B -m oijwef098234.gujeuk_ai.requirements
+TimeoutStartSec=1h

@@ -12,6 +12,9 @@ def invoke(params, *, runner=subprocess.run):
     if not isinstance(params, dict) or set(params) - {'op', 'query', 'kind', 'provider', 'request_id', 'data', 'url'}:
         raise ValueError('invalid PM tool arguments')
     op = params.get('op', 'status')
+    if op == 'sync_requirement':
+        from .requirements import invoke as sync_requirement
+        return sync_requirement(params)
     if op in {'pm_preferences', 'save_pm_preference', 'remove_pm_preference'}:
         from .preferences import invoke as preferences
         return preferences(params)
@@ -112,6 +115,10 @@ def invoke(params, *, runner=subprocess.run):
     else:
         raise ValueError('agent may not approve, delete, or execute commands')
     data = _rpc(request, runner)
+    if op == 'status':
+        from .requirements import CONFIG
+        data['notion_writes'] = CONFIG.is_file()
+        data['notion_write_scope'] = '구즉·법동 요구사항 DB에 근거 있는 항목 등록·갱신'
     if op == 'status' and isinstance(data.get('analysis'), dict):
         data['analysis'].pop('summary', None)  # Summaries may combine private-channel evidence.
     if op == 'tasks':

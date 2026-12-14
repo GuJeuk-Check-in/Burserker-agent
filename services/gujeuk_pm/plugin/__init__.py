@@ -54,7 +54,7 @@ def register(ctx):
             '일반 팀원은 조회만 가능하고, 구즉 PM/법동 PM 역할 보유자만 업무 초안 등록·변경 제안을 요청할 수 있어요. '
             '역할은 코드에서 실제 요청자 기준으로 확인하며 이름이나 자기주장으로 우회할 수 없어요. '
             '명시적 업무 등록 요청에만 create, 기존 항목 변경 요청에는 propose를 사용해요. '
-            '변경은 승인 대기이며 승인/삭제/Notion 쓰기는 지원하지 않아요. '
+            'create/propose는 내부 초안이에요. 기관 요구사항의 Notion 반영은 별도 sync_requirement를 써요. '
             'create/propose에는 새 request_id와 data 객체가 필요하고 재시도 때 같은 ID/내용을 써요. '
             'create data는 title, kind(task/event), major(플러터/백엔드/프론트엔드/디자인), '
             'assignees(문자열배열), status(doing/blocked/done), begins/due(YYYY-MM-DD), note예요. '
@@ -69,6 +69,11 @@ def register(ctx):
             '모든 구즉 메시지 가능 채널을 대상으로 지원하며 다른 서버·DM·everyone/here 알림은 불가해요. '
             '발송 성공은 반환된 실제 메시지 url로 안내하고, 반응 실패는 전송 실패와 구분해요. '
             '결과 불명확/중복 방지 오류에는 새 초안을 만들어 재발송하지 말고 먼저 실제 게시 여부를 확인하세요. '
+            '학교에서 매일 기관별 회의록 변경을 점검하는 독립 작업이 있어요. 일반 예약 도구와 별개예요. '
+            'PM 전용 대화에서 서버 소유자가 실제 기관 요청을 반영하라고 하면 sync_requirement를 사용해요. '
+            'data={institution:구즉 또는 법동, meeting_id:해당 기관 회의록 행 ID, title:요구사항명, quote:기관 요청 원문, '
+            'priority:긴급/보통/낮음, status:시작 전/진행 중/완료, existing_id:중복 행 ID 또는 빈 문자열, evidence_url:진행 근거 URL 또는 빈 문자열}. '
+            '실제로 성공한 결과만 반영됐다고 말하세요. 완료는 대응하는 병합 PR 근거가 필요해요. '
             '예약 기능은 일회성·매일·매주 고정 알림과 주간 회의 자동 공지를 지원해요. schedules로 본인 예약과 recent_messages를 조회해요. '
             '고정 알림 prepare_schedule은 request_id와 data={channel_id,content,repeat:once,run_at:시간대포함ISO날짜}예요. '
             'once는 실제 사용자 요청 기준의 미래 날짜(예: YYYY-MM-DDTHH:MM:00+09:00)가 필수예요. '
@@ -85,7 +90,7 @@ def register(ctx):
         'parameters': {
             'type': 'object', 'additionalProperties': False,
             'properties': {
-                'op': {'type': 'string', 'enum': ['pm_preferences', 'save_pm_preference', 'remove_pm_preference', 'status', 'tasks', 'search', 'read_notion', 'read_notion_api', 'read_discord', 'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'wiki_search', 'wiki_status', 'public_menu', 'meal_suggest', 'minutes_draft', 'search_public_web', 'read_public_url', 'create', 'propose', 'channels', 'prepare_message', 'send_message', 'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule']},
+                'op': {'type': 'string', 'enum': ['sync_requirement', 'pm_preferences', 'save_pm_preference', 'remove_pm_preference', 'status', 'tasks', 'search', 'read_notion', 'read_notion_api', 'read_discord', 'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'wiki_search', 'wiki_status', 'public_menu', 'meal_suggest', 'minutes_draft', 'search_public_web', 'read_public_url', 'create', 'propose', 'channels', 'prepare_message', 'send_message', 'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule']},
                 'url': {'type': 'string', 'description': '팀 Notion 공개 URL 또는 PM 전용 API 조회용 notion.so 페이지/DB URL, 구즉 메시지 링크 또는 공개 HTTPS URL'},
                 'query': {'type': 'string'},
                 'provider': {'type': 'string', 'enum': ['all', 'bbq', 'mcdonalds', 'bonif']},

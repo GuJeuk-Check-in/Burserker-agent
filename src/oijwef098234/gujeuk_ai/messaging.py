@@ -13,7 +13,7 @@ from .access import AccessDenied, GUILD_ID, authorize, discord_get
 
 OPS = frozenset({'channels', 'prepare_message', 'send_message'})
 TEXT_TYPES = frozenset({0, 2, 5, 10, 11, 12, 13, 15})
-EMOJI = frozenset({'⭕', '❌', '✅', '👍', '👎'})
+EMOJI = frozenset({'⭕', '❌', '✅', '👍', '👎', '🔕'})
 VIEW, SEND, HISTORY, REACT, THREAD_SEND = 1 << 10, 1 << 11, 1 << 16, 1 << 6, 1 << 38
 
 
@@ -308,6 +308,7 @@ def deliver(payload, token, targets, *, get, write, finish):
     body = {'content': payload['content'], 'allowed_mentions': payload['allowed_mentions']}
     if 'embeds' in payload:
         body['embeds'] = payload['embeds']
+    receipt = None
     try:
         if payload['forum']:
             response = write('POST', f'/channels/{ident}/threads',
@@ -316,15 +317,15 @@ def deliver(payload, token, targets, *, get, write, finish):
         else:
             sent = write('POST', f'/channels/{ident}/messages', body | {'nonce': token, 'enforce_nonce': True})
         message_id = snowflake(sent['id'])
+        receipt = {'message_id': message_id, 'channel_id': ident,
+            'url': f'https://discord.com/channels/{"@me" if payload.get("dm") else GUILD_ID}/{ident}/{message_id}', 'reaction_errors': []}
         confirmed = get(f'/channels/{ident}/messages/{message_id}')
         if (str(confirmed.get('author', {}).get('id')) != targets.me['id'] or confirmed.get('content') != payload['content']):
             raise DeliveryError('readback_not_confirmed')
         if 'embeds' in payload and [e.get('description') for e in confirmed.get('embeds', [])] != [e['description'] for e in payload['embeds']]:
             raise DeliveryError('review_preview_not_confirmed')
-        receipt = {'message_id': message_id, 'channel_id': ident,
-            'url': f'https://discord.com/channels/{GUILD_ID}/{ident}/{message_id}', 'reaction_errors': []}
     except Exception:
-        finish('unknown')
+        finish('unknown', receipt)  # Where it probably is, so a reaction on it still counts.
         raise DeliveryError('delivery_outcome_uncertain_do_not_resend') from None
     finish('sent', receipt)
     for emoji in payload['reactions']:

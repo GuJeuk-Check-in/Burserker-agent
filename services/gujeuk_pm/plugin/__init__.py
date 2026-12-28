@@ -18,7 +18,7 @@ def register(ctx):
         'parameters': {
             'type': 'object', 'additionalProperties': False,
             'properties': {
-                'op': {'type': 'string', 'enum': ['help', 'meetings', 'recommend', 'sync_requirement', 'pm_preferences', 'save_pm_preference', 'remove_pm_preference', 'status', 'tasks', 'search', 'read_notion', 'read_notion_api', 'read_discord', 'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'wiki_search', 'wiki_status', 'public_menu', 'meal_suggest', 'minutes_draft', 'search_public_web', 'read_public_url', 'create', 'propose', 'channels', 'prepare_message', 'send_message', 'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule']},
+                'op': {'type': 'string', 'enum': ['help', 'my_notes', 'remember', 'forget', 'meetings', 'recommend', 'sync_requirement', 'pm_preferences', 'save_pm_preference', 'remove_pm_preference', 'status', 'tasks', 'search', 'read_notion', 'read_notion_api', 'read_discord', 'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot', 'wiki_search', 'wiki_status', 'public_menu', 'meal_suggest', 'minutes_draft', 'search_public_web', 'read_public_url', 'create', 'propose', 'channels', 'prepare_message', 'send_message', 'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule']},
                 'url': {'type': 'string', 'description': '팀 Notion 공개 URL 또는 PM 전용 API 조회용 notion.so 페이지/DB URL, 구즉 메시지 링크 또는 공개 HTTPS URL'},
                 'query': {'type': 'string', 'description': '검색어. op=help에서는 주제 이름'},
                 'provider': {'type': 'string', 'enum': ['all', 'bbq', 'mcdonalds', 'bonif']},
@@ -64,7 +64,7 @@ def register(ctx):
                                'message': 'PM 조회에 실패했어요. 수집 상태와 항목 버전을 확인하세요.'}, ensure_ascii=False)
 
     schema['description'] += '\n' + REPLY_POLICY
-    from oijwef098234.gujeuk_ai.preferences import turn_context
+    from oijwef098234.gujeuk_ai.notes import turn_context
     ctx.register_hook('pre_llm_call', turn_context)
     ctx.register_tool(name='gujeuk_pm', toolset='gujeuk_pm', schema=schema, handler=handle,
                       description=schema['description'])

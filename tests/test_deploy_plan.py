@@ -253,3 +253,24 @@ def test_real_compose_config_keeps_service_specific_mounts(tmp_path, monkeypatch
                                     capture_output=True, text=True, check=True).stdout)
     volume = next(v for v in data['services']['notion-reader']['volumes'] if v['target'] == '/release/src')
     assert volume['source'] == str(tmp_path / 'notion-reader' / 'src')
+
+
+def test_release_is_readable_by_container_accounts_despite_private_umask(tmp_path, monkeypatch):
+    module = load('deploy')
+    repo = tmp_path / 'repo'
+    (repo / 'src/pkg').mkdir(parents=True)
+    (repo / 'src/pkg/a.py').write_text('x = 1\n')
+    git = ['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+    subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+    subprocess.run([*git, 'add', '.'], check=True)
+    subprocess.run([*git, 'commit', '-qm', 'x'], check=True)
+    revision = subprocess.check_output([*git, 'rev-parse', 'HEAD'], text=True).strip()
+    monkeypatch.setattr(module, 'BASE', tmp_path / 'base')
+    before = module.os.umask(0o077)  # What main() sets.
+    try:
+        target = module.prepare_release(str(repo), revision)
+    finally:
+        module.os.umask(before)
+    modes = {p.name: p.stat().st_mode & 0o777 for p in (target / 'src', target / 'src/pkg', target / 'src/pkg/a.py')}
+    assert modes == {'src': 0o755, 'pkg': 0o755, 'a.py': 0o644}
+    assert target.stat().st_mode & 0o777 == 0o700

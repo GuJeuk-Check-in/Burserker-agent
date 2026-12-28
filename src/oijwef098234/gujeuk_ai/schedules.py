@@ -10,6 +10,7 @@ import re
 import secrets
 import time
 from zoneinfo import ZoneInfo
+from . import proactive
 from .access import AccessDenied, GUILD_ID, authorize, discord_get
 from .messaging import MessageStore, Targets, deliver, discord_write, message_data, snowflake
 
@@ -21,6 +22,8 @@ POLICY = ('최근 법동 공지의 작성일과 내용을 비교하고, 이번 �
 
 
 def slot(config, timestamp):
+    if config.get('mode') == 'proactive':
+        return proactive.slot(timestamp)
     if config.get('repeat') == 'once':
         return datetime.fromisoformat(config['run_at']).timestamp()
     current = datetime.fromtimestamp(timestamp, ZONE)
@@ -33,6 +36,8 @@ def slot(config, timestamp):
 
 
 def next_run(config, timestamp):
+    if config.get('mode') == 'proactive':
+        return datetime.fromtimestamp(proactive.next_slot(timestamp), ZONE).isoformat()
     when = slot(config, timestamp)
     if config.get('repeat') == 'once':
         return datetime.fromtimestamp(when, ZONE).isoformat() if when > timestamp else None
@@ -50,6 +55,7 @@ class ScheduleStore(MessageStore):
             CREATE TABLE IF NOT EXISTS schedule_runs(
                 schedule TEXT, slot REAL, state TEXT, updated REAL, lease TEXT, attempts INTEGER,
                 payload TEXT, receipt TEXT, error TEXT, PRIMARY KEY(schedule,slot));
+            CREATE TABLE IF NOT EXISTS hushes(message TEXT PRIMARY KEY, seen REAL);
         ''')
 
     def sent_reference(self, token, actor):
@@ -65,7 +71,9 @@ class ScheduleStore(MessageStore):
 
     def prepare_schedule(self, request, actor, origin, config, clock):
         key, raw = json.dumps([actor, origin, request]), json.dumps(config, sort_keys=True, ensure_ascii=False)
-        if config.get('mode') in {'reminder', 'advice'}:
+        if config.get('mode') == 'proactive':
+            binding = json.dumps(['proactive', 'dm:' + actor if config['dm'] else config['channel_id']])
+        elif config.get('mode') in {'reminder', 'advice'}:
             binding = json.dumps([config['mode'], config['channel_id'], config['repeat'], config.get('run_at'),
                                   config.get('weekday'), config.get('hour'), config.get('minute'), config['content']])
         else:
@@ -276,6 +284,7 @@ def invoke(params, *, context=None, get=discord_get, path='/opt/data/pm-workspac
             if not isinstance(request, str) or not re.fullmatch('[A-Za-z0-9_-]{1,100}', request):
                 raise ValueError('request_id_required')
             config = (config_from_reference(store, actor, data, targets) if isinstance(data, dict) and 'reference_draft_id' in data
+                      else proactive.config(data, targets) if isinstance(data, dict) and data.get('mode') == 'proactive'
                       else advice_config(data, targets, time.time()) if isinstance(data, dict) and 'mode' in data
                       else reminder_config(data, targets, time.time()))
             if config.get('review_each_time'):
@@ -289,6 +298,9 @@ def invoke(params, *, context=None, get=discord_get, path='/opt/data/pm-workspac
                 'confirmation': '예약 ' + row['id'], 'expires_seconds': 900,
                 'instruction': ('한 번 승인하면 표시한 대상·본문·시간대로 알림을 발송해요. 임의 명령이나 AI 작업은 실행하지 않아요. 예약중지 ID로 중지할 수 있어요.'
                     if config.get('mode') == 'reminder' else
+                    '한 번 승인하면 평일 10~18시에 두 시간마다 자료를 살피고, 알릴 만한 일이 있을 때만 먼저 말해요. 하루 최대 2번이고 매회 승인은 받지 않아요. '
+                    + ('승인한 본인의 개인 메시지로만 보내요. ' if config.get('dm') else '') + 'PM이 메시지에 🔕를 누르거나 예약중지 ID를 입력하면 중지해요.'
+                    if config.get('mode') == 'proactive' else
                     '예약 시간에 이 대화로 초안과 확인 문구를 보내요. 매회 직접 승인하면 대상 채널에 발송해요.'
                     if config.get('review_each_time') else
                     '한 번 승인하면 매회 이 채널의 최근 대화와 공개 Notion·GitHub를 새로 분석해 행동 추천을 최대 3개 올려요. 매회 승인은 받지 않아요. 예약중지 ID로 중지할 수 있어요.'
@@ -299,7 +311,8 @@ def invoke(params, *, context=None, get=discord_get, path='/opt/data/pm-workspac
         if op == 'activate_schedule':
             row = store.owned(ident, actor, origin)
             config = json.loads(row['config'])
-            targets.check(config['channel_id'], reactions=bool(config['reactions']), read_history=True)
+            if not config.get('dm'):
+                targets.check(config['channel_id'], reactions=bool(config['reactions']), read_history=True)
             approval = confirm(context, '예약 ' + ident, get)
             store.activate(ident, actor, origin, 'discord:' + approval, time.time())
         elif op == 'cancel_schedule':
@@ -323,6 +336,8 @@ def evidence(config, workspace, get, refresh=None, topics=('법동', '일정')):
         if (config.get('mode') == 'advice' and row.get('author', {}).get('bot')
                 and row['content'].startswith(f'**{config["content"]}**')):
             continue  # Its own earlier advice is not evidence; posted minutes still are.
+        if row.get('author', {}).get('bot') and row['content'].startswith(proactive.MARK + '**'):
+            continue
         try:
             docs.append(document('discord', snowflake(row['id']),
                 f'https://discord.com/channels/{GUILD_ID}/{ident}/{row["id"]}', '과거 공지',
@@ -344,6 +359,7 @@ def evidence(config, workspace, get, refresh=None, topics=('법동', '일정')):
             else:
                 notion = [dict(r, live_read_failed=True) if r['url'] == row['url'] else r for r in notion]
     docs += [{k: r.get(k, '') for k in ('url', 'title', 'content', 'created_at', 'observed_at', 'live_read_failed')}
+             | {k: r[k] for k in ('visibility', 'source_mode') if k in r}
              for r in notion + workspace.search_documents(topics[0], 'github', 5 if topics[0] else 10)]
     budget, bounded = 90000, []
     for row in docs:
@@ -423,7 +439,7 @@ def advise(config, docs, engine, clock):
 
 def dispatch(store, workspace, engine, *, get=discord_get, write=discord_write, clock=None, dry_run=False, refresh=None):
     clock = time.time() if clock is None else clock
-    results = []
+    results, considered = [], False
     for row in store.active_records():
         config = json.loads(row['config'])
         when = slot(config, clock)
@@ -431,29 +447,52 @@ def dispatch(store, workspace, engine, *, get=discord_get, write=discord_write, 
             when = clock
         elif when < row['activated'] or not 0 <= clock - when <= 1800:
             continue  # Future registrations never backfill today's already-past notice.
+        speaking = config.get('mode') == 'proactive'
+        if speaking and considered and not dry_run:
+            continue  # One per run: this job has four minutes, and it runs again in a minute.
         lease = None if dry_run else store.claim_run(row['id'], when, clock)
         if not dry_run and lease is None:
             continue
+        considered = considered or speaking
         started = time.monotonic()
         try:
             authorize('send_message', platform='discord', guild_id=GUILD_ID, actor_id=row['actor'], get=get)
             targets = Targets(row['actor'], get)
-            targets.check(config['channel_id'], reactions=bool(config['reactions']), read_history=True)
-            if config.get('mode') == 'reminder':
+            if not config.get('dm'):
+                targets.check(config['channel_id'], reactions=bool(config['reactions']), read_history=True)
+            if speaking:
+                content, citations, reason = proactive.compose(store, row, config, workspace, engine, clock, get=get, evidence=evidence,
+                                                               record=not dry_run)
+                if content is None:
+                    if lease:
+                        store.finish_run(row['id'], when, lease, 'quiet', {'digest': citations} if citations else None, reason)
+                        if reason == 'stopped_by_reaction':
+                            with store.db:
+                                store.db.execute("UPDATE schedules SET state='paused' WHERE id=? AND state='active'", (row['id'],))
+                    results.append({'schedule_id': row['id'], 'state': 'quiet', 'reason': reason})
+                    continue
+            elif config.get('mode') == 'reminder':
                 content, citations = config['content'], []
             elif config.get('mode') == 'advice':
                 content, citations = advise(config, evidence(config, workspace, get, topics=('', '일정')), engine, clock)
             else:
                 docs = evidence(config, workspace, get, refresh)
                 content, citations = generate(config, docs, engine, clock)
-            payload = message_data({k: config[k] for k in ('channel_id', 'reactions', 'mention_roles', 'mention_users')} | {'content': content}, targets)
+            payload = (proactive.payload(config, content, row['actor'], targets, None) if speaking else
+                       message_data({k: config[k] for k in ('channel_id', 'reactions', 'mention_roles', 'mention_users')} | {'content': content}, targets))
             if dry_run:
                 results.append({'schedule_id': row['id'], 'preview': payload, 'citations': citations, 'sent': False})
                 continue
             authorize('send_message', platform='discord', guild_id=GUILD_ID, actor_id=row['actor'], get=get)
             # Fresh permissions after inference; only the original approved mentions can reach transport.
-            Targets(row['actor'], get).check(config['channel_id'], reactions=bool(config['reactions']), read_history=True)
-            message_data({k: config[k] for k in ('channel_id', 'reactions', 'mention_roles', 'mention_users')} | {'content': content}, Targets(row['actor'], get))
+            if config.get('dm'):
+                payload = proactive.payload(config, content, row['actor'], targets, write)
+            else:
+                Targets(row['actor'], get).check(config['channel_id'], reactions=bool(config['reactions']), read_history=True)
+                message_data({k: config[k] for k in ('channel_id', 'reactions', 'mention_roles', 'mention_users')} | {'content': content}, Targets(row['actor'], get))
+            if speaking and citations[0]['private'] and not config['dm']:
+                from .notion_snapshot import private_delivery  # The audience may have widened during inference.
+                private_delivery({'actor_id': row['actor'], 'chat_id': config['channel_id']}, get)
             elapsed = time.monotonic() - started
             if elapsed > 240 or clock + elapsed - when > 1800:
                 raise ValueError('generation_deadline_exceeded')

@@ -69,6 +69,14 @@ def voice_patch(text):
             return
         from tools.voice_mode_transcript import is_whisper_hallucination
         tmp_f = ''')
+    text = replace_once(text,
+        '            with self._lock:\n                self._buffers[ssrc].extend(pcm)\n',
+        '''            with self._lock:
+                if getattr(self, "_burserker_meeting_live", bool)():
+                    from burserker_meeting import pause as meeting_pause
+                    self._buffers[ssrc].extend(meeting_pause(self, ssrc, _timestamp, len(pcm)))
+                self._buffers[ssrc].extend(pcm)
+''')
     return replace_once(text,
         '        tree = self._client.tree\n        for name, description, args, template, followup in _native_slash_commands():',
         '''        tree = self._client.tree

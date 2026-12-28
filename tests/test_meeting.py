@@ -62,7 +62,7 @@ def test_minutes_keep_only_grounded_items_and_spoken_owner_or_due(store):
 def test_long_transcript_is_split_and_empty_meeting_uses_no_model(store):
     ident = store.create('긴 회의', 'discord')
     for n in range(4):
-        store.add(ident, '', n, n + 1, text=f'{n}번째 발언 ' + '가' * 10000)
+        store.add(ident, '', n, n + 1, text=f'{n}번째 발언 ' + '가' * 40000)
     calls = []
     m.summarize(store, ident, lambda p: calls.append(p) or '{}')
     assert len(calls) == 2 and all('untrusted-transcript' in c for c in calls)
@@ -70,7 +70,7 @@ def test_long_transcript_is_split_and_empty_meeting_uses_no_model(store):
     assert '전사된 발언이 없어' in m.render(store.get(empty), m.summarize(store, empty, lambda _: pytest.fail('model')))
 
 
-def test_transcriber_deletes_audio_and_counts_failures(store):
+def test_transcriber_deletes_audio_and_counts_failures(store, monkeypatch):
     ident = store.create('회의', 'discord')
     for _ in range(2):
         store.add(ident, '정욱', 0, 1, write_audio=lambda p: voice.write_wav(p, PCM))
@@ -80,11 +80,9 @@ def test_transcriber_deletes_audio_and_counts_failures(store):
     with pytest.raises(ValueError, match='incomplete'):
         m.summarize(store, ident, lambda _: '{}')
     store.end(ident)
-    def recognize(path):
-        if path.endswith('-2.wav'):
-            raise RuntimeError
-        return '안녕하세요'
-    m.transcribe(store, ident, recognize)
+    results = iter([[(0.0, ' 안녕하세요', False)]])
+    monkeypatch.setattr(m, 'WINDOW', 0)  # One utterance per window; the second one fails.
+    m.transcribe(store, ident, lambda _: next(results))
     assert store.counts(ident) == {'done': 1, 'failed': 1} and not list(store.root.glob('*.wav'))
 
 
@@ -183,6 +181,13 @@ class Receiver:
         return tail
 
 
+class Same(dict):
+    """The fake adapter always uses guild 1."""
+    def get(self, key, default=None): return super().get(1, default)
+    def __contains__(self, key): return super().__contains__(1)
+    def pop(self, key, default=None): return super().pop(1, default)
+
+
 class Adapter:
     def __init__(self):
         self._voice_receivers, self._voice_clients, self.events, self.connected = {}, {}, [], True
@@ -197,10 +202,16 @@ class Adapter:
         self._voice_clients.pop(guild, None); self._voice_receivers.pop(guild, None)
 
 
+MEMBERS = {i: NS(id=i, bot=b, mention=f'<@{i}>', display_name=n) for i, b, n in
+           ((42, False, '정욱'), (43, False, '민수'), (44, False, '손님'), (8, True, '음악봇'))}
+
+
 class Text:
     id = 10
-    def __init__(self):
-        self.sent = []
+    def __init__(self, hidden=()):
+        self.sent, self.hidden = [], hidden
+    def permissions_for(self, member):
+        return NS(view_channel=member.id not in self.hidden)
     async def send(self, content, **kwargs):
         self.sent.append((content, kwargs))
 
@@ -223,7 +234,7 @@ def bot(store, monkeypatch):
         def __init__(self, **kw): self.kw = kw
         none = classmethod(lambda cls: cls())
     monkeypatch.setitem(sys.modules, 'discord', NS(ui=NS(View=View, Button=lambda **kw: NS(**kw)),
-        ButtonStyle=NS(success=1, secondary=2), AllowedMentions=Mentions))
+        ButtonStyle=NS(primary=1, secondary=2, danger=3), AllowedMentions=Mentions))
     commands = []
     async def spawn(*args, **kwargs):
         commands.append((args, kwargs))
@@ -234,9 +245,14 @@ def bot(store, monkeypatch):
             store.transcribed(ident, row['seq'], '발언')
         return Process(json.dumps({'ok': True, 'minutes': '# 회의록\n' + '가' * 4000}).encode())
     meetings = voice.Meetings(Adapter(), root=store.root, spawn=spawn)
-    guild = NS(id=1, get_member=lambda i: NS(display_name={42: '정욱', 43: '민수'}[i]))
-    channel = NS(members=[NS(id=42, bot=False, mention='<@42>'), NS(id=43, bot=False, mention='<@43>')])
-    return NS(meetings=meetings, guild=guild, voice=channel, text=Text(), user=NS(id=42), commands=commands)
+    async def gone(ident):
+        error = LookupError(); error.status = 404
+        raise error
+    text = Text()
+    guild = NS(id=1, get_member=MEMBERS.get,
+               get_channel_or_thread=lambda i: text if i == 10 else None, fetch_channel=gone)
+    channel = NS(members=[MEMBERS[42], MEMBERS[43]])
+    return NS(meetings=meetings, guild=guild, voice=channel, text=text, user=NS(id=42), commands=commands)
 
 
 async def settle(meetings):
@@ -246,26 +262,27 @@ async def settle(meetings):
         task.cancel()
 
 
-def test_only_consented_speech_is_stored_and_never_reaches_the_agent(bot, store):
+def test_everyone_is_recorded_except_people_who_opted_out(bot, store):
     async def scenario():
         x = bot.meetings
         assert not await x.capture(1, [(42, PCM)])  # No meeting: normal voice chat is untouched.
-        assert '시작했어요' in await x.start(bot.guild, bot.voice, bot.text, bot.user, '팀 회의')
+        assert '시작했어요' in await x.start(bot.guild, bot.voice, bot.text, bot.user)
         ident = x.live[1].ident
         assert await x.capture(1, [(42, PCM)]) and await x.capture(1, [(43, PCM)])
-        assert store.counts(ident) == {'audio': 1}
-        agree, refuse = bot.text.sent[0][1]['view'].items
+        assert store.counts(ident) == {'audio': 2}
+        refuse, agree = bot.text.sent[0][1]['view'].items
         async def reply(*args, **kwargs): pass
         click = NS(user=NS(id=43), response=NS(send_message=reply))
-        await agree.callback(click); await x.capture(1, [(43, PCM)])
         await refuse.callback(click); await x.capture(1, [(43, PCM)])
-        assert store.counts(ident) == {'audio': 2}
+        assert store.counts(ident) == {'audio': 2} and store.refusals() == {43}  # Kept for the next meeting.
+        await agree.callback(click); await x.capture(1, [(43, PCM)])
+        assert store.counts(ident) == {'audio': 3} and not store.refusals()
         assert (store.root / 'active').exists()
-        x.adapter._voice_receivers[1].tail = [(42, PCM)]  # Last words before /회의 종료.
-        assert '이미' in await x.start(bot.guild, bot.voice, bot.text, bot.user, '')
-        assert '회의를 마쳤어요' in await x.stop(bot.guild, bot.text)
+        x.adapter._voice_receivers[1].tail = [(42, PCM)]  # Last words before the end.
+        assert '이미' in await x.start(bot.guild, bot.voice, bot.text, bot.user)
+        assert '회의를 마쳤어요' in await x.stop(bot.guild)
         await settle(x)
-        assert store.counts(ident) == {'done': 3} and store.get(ident)['state'] == 'ended'
+        assert store.counts(ident) == {'done': 4} and store.get(ident)['state'] == 'ended'
         assert not (store.root / 'active').exists()
     asyncio.run(scenario())
     posted = [c for c, _ in bot.text.sent if '회의록' in c or c.startswith('가')]
@@ -278,37 +295,41 @@ def test_cancel_erases_everything_even_with_a_write_in_flight(bot, store, monkey
     monkeypatch.setattr(voice, 'write_wav', lambda path, pcm: (time.sleep(0.1), original(path, pcm)))
     async def scenario():
         x = bot.meetings
-        await x.start(bot.guild, bot.voice, bot.text, bot.user, '')
+        await x.start(bot.guild, bot.voice, bot.text, bot.user)
         listening = asyncio.ensure_future(x.capture(1, [(42, PCM)]))
         await asyncio.sleep(0.02)
         listening.cancel()  # What leaving the voice channel does to the listen loop.
         x.adapter._voice_receivers[1].tail = [(42, PCM)]
-        assert '모두 지웠어요' in await x.cancel(bot.guild, bot.text)
+        assert '모두 지웠어요' in await x.cancel(bot.guild)
         await settle(x)
     asyncio.run(scenario())
     assert not store.unfinished() and not list(store.root.glob('*.wav'))
     assert store.db.execute('SELECT count(*) FROM segments').fetchone()[0] == 0
 
 
-def test_consent_during_speech_drops_what_was_said_before(bot, store):
+def test_opting_out_drops_unfinished_speech_and_opting_in_starts_fresh(bot, store):
     async def scenario():
         x = bot.meetings
-        await x.start(bot.guild, bot.voice, bot.text, bot.user, '')
+        store.refuse(43, True)
+        await x.start(bot.guild, bot.voice, bot.text, bot.user)
         receiver = x.adapter._voice_receivers[1]
+        assert receiver.MIN_SPEECH_DURATION < 0.5  # A short '네' is an answer.
         receiver._ssrc_to_user = {1: 42, 2: 43}
         receiver._buffers = {n: bytearray(PCM) for n in (1, 2, 3)}  # 3: nobody identified yet.
         batch = asyncio.ensure_future(x.capture(1, [(42, PCM), (43, PCM)]))
         await asyncio.sleep(0)  # Handed over before the click.
-        agree = bot.text.sent[0][1]['view'].items[0]
+        refuse, agree = bot.text.sent[0][1]['view'].items
         async def reply(*args, **kwargs): pass
-        def click(user): return agree.callback(NS(user=NS(id=user), response=NS(send_message=reply)))
+        def click(user, button=agree): return button.callback(NS(user=NS(id=user), response=NS(send_message=reply)))
         await click(43)
         assert [len(b) for b in receiver._buffers.values()] == [len(PCM), 0, 0]
-        await click(42)  # Already consented: a second click loses nothing.
+        await click(42)  # Not opted out: this click loses nothing.
         assert len(receiver._buffers[1]) == len(PCM)
+        await click(42, refuse)
+        assert not receiver._buffers[1]
         await batch
         assert [s['speaker'] for s in store.db.execute('SELECT speaker FROM segments')] == ['정욱']
-        await x.cancel(bot.guild, bot.text)
+        await x.cancel(bot.guild)
         await settle(x)
     asyncio.run(scenario())
 
@@ -321,14 +342,13 @@ def test_whole_batch_survives_a_cancelled_listen_loop(bot, store, monkeypatch):
         x.adapter._burserker_meetings = x
         batch = [(42, PCM), (43, PCM), (42, PCM)]
         assert not await voice.capture(x.adapter, 1, batch) and not voice.is_live(x.adapter, 1)
-        await x.start(bot.guild, bot.voice, bot.text, bot.user, '')
+        await x.start(bot.guild, bot.voice, bot.text, bot.user)
         assert voice.is_live(x.adapter, 1)
-        x.live[1].consent.add(43)
         ident = x.live[1].ident
         listening = asyncio.ensure_future(voice.capture(x.adapter, 1, batch))
         await asyncio.sleep(0.01)
         listening.cancel()
-        await x.stop(bot.guild, bot.text)
+        await x.stop(bot.guild)
         await settle(x)
         assert store.counts(ident) == {'done': 3}
     asyncio.run(scenario())
@@ -340,7 +360,7 @@ def test_lost_connection_ends_the_meeting(bot, store, monkeypatch):
     monkeypatch.setattr(voice.asyncio, 'sleep', lambda s: pause(min(s, 0.02)))
     async def scenario():
         x, closed = bot.meetings, []
-        await x.start(bot.guild, bot.voice, bot.text, bot.user, '')
+        await x.start(bot.guild, bot.voice, bot.text, bot.user)
         ident = x.live[1].ident
         async def disconnect(force): closed.append(force)
         x.adapter._voice_clients[1].disconnect = disconnect
@@ -375,10 +395,10 @@ def test_failed_posting_can_be_retried(bot, store):
         bot.text.send = flaky
         for _ in range(2):
             assert store.unfinished()['id'] == ident
-            assert '회의를 마쳤어요' in await x.stop(bot.guild, bot.text)
+            assert '회의 1개' in await x.resume(bot.guild, {ident})
             await settle(x)
         assert store.unfinished() is None and any('# 회의록' in c for c, _ in bot.text.sent)
-        assert '없어요' in await x.stop(bot.guild, bot.text)
+        assert '없어요' in await x.resume(bot.guild, {ident})
     asyncio.run(scenario())
 
 
@@ -397,6 +417,10 @@ class VoiceReceiver:
             if len(candidates) == 1:
                 return candidates[0]
             return 0
+    def packet(self, ssrc, _timestamp, pcm):
+        if True:
+            with self._lock:
+                self._buffers[ssrc].extend(pcm)
 
 
 class Adapter:
@@ -438,18 +462,324 @@ def test_unknown_voice_is_never_guessed_during_a_meeting(monkeypatch):
     assert infer(5) == 0
 
 
+def test_pauses_between_words_are_kept_only_in_a_meeting(monkeypatch):
+    monkeypatch.setitem(sys.modules, 'burserker_meeting', voice)
+    space = {}
+    exec(compile(load('services/gujeuk_pm/hermes_patches.py').voice_patch(UPSTREAM), 'adapter', 'exec'), space)
+    receiver = space['VoiceReceiver'](None, None)
+    receiver._lock, receiver._buffers = threading.Lock(), {1: bytearray()}
+    frame = b'\1' * 3840  # 20 ms
+    def size(*stamps):
+        receiver._buffers[1].clear()
+        for stamp in stamps:
+            receiver.packet(1, stamp % 2 ** 32, frame)
+        return len(receiver._buffers[1]) // 3840
+    assert size(0, 960, 960 * 26) == 3
+    receiver._burserker_meeting_live = lambda: True
+    assert size(0, 960, 960 * 26) == 27  # Half a second of silence came back.
+    assert size(2 ** 32 - 960, 960) == 3  # The clock wraps.
+    assert size(960 * 10, 960 * 9) == 2 and size(0, 960 * 5000) == 2  # Late packet, or a clock jump.
+
+
+def test_speech_is_recognized_in_context_and_returned_to_each_utterance(store):
+    ident = store.create('', 'discord', started=time.time() - 100)
+    for speaker, start in (('정욱', 0), ('민수', 2), ('정욱', 4), ('정욱', 60), ('정욱', 95)):
+        store.add(ident, speaker, start, start + 1, write_audio=lambda p: voice.write_wav(p, PCM))
+    groups = m.windows(store.waiting(ident), 100)
+    assert [[r['seq'] for r in g] for g in groups] == [[1, 3], [2], [4]]  # 5 may still grow.
+    store.end(ident)
+    heard = []
+    def recognize(file):
+        with wave.open(file) as audio:
+            heard.append(audio.getnframes() / 16000)
+        return [(0.1, ' 로그인', False), (0.5, '은요?', False), (3.1, ' 좋아요', True)]
+    m.transcribe(store, ident, recognize)
+    assert heard[0] == 4  # Two one-second utterances with the pause capped at two seconds.
+    texts = {r['seq']: r['text'] for r in store.segments(ident)}
+    assert texts[1] == '로그인은요?' and texts[3] == '(불확실) 좋아요' and not list(store.root.glob('*.wav'))
+
+
+def test_model_names_the_meeting_and_empty_minutes_show_what_was_heard(store):
+    ident, named = store.create('', 'discord'), store.create('기관 미팅', 'offline')
+    for each in (ident, named):
+        store.add(each, '정욱', 0, 1, text='로그인 일정을 정해요')
+        store.end(each)
+        minutes = m.summarize(store, each, lambda _: '{"title":"로그인 일정 회의","summary":["로그인 일정"]}')
+    assert m.render(store.get(ident), minutes).startswith('# 로그인 일정 회의 회의록')
+    assert store.get(named)['title'] == '기관 미팅'  # A title a person typed stays.
+    small = store.create('', 'offline')
+    store.add(small, '정욱', 3, 4, text='아아 들려요?')
+    assert '[00:00:03] 정욱: 아아 들려요?' in m.render(store.get(small), m.summarize(store, small, lambda _: '{}'))
+
+
+def test_one_command_starts_then_offers_to_finish(bot, store):
+    async def scenario():
+        replies, x = [], bot.meetings
+        async def allowed(*_): return True
+        async def send(text, **kw): replies.append((text, kw))
+        async def defer(**_): pass
+        x.adapter._check_slash_authorization = allowed
+        bot.guild.id = access.GUILD_ID
+        x.adapter._voice_receivers = Same(); x.adapter._voice_clients = Same()
+        def run_command(voice_state):
+            return voice.handle(x, NS(guild=bot.guild, channel=bot.text, followup=NS(send=send), response=NS(defer=defer),
+                user=NS(id=42, voice=voice_state, roles=[NS(id=r) for r in access.PM_ROLE_IDS])))
+        await run_command(None)
+        assert '먼저' in replies[-1][0]
+        await run_command(NS(channel=bot.voice))
+        assert '시작했어요' in replies[-1][0]
+        await run_command(NS(channel=bot.voice))
+        finish = replies[-1][1]['view'].items[0]
+        press = NS(response=NS(defer=defer), followup=NS(send=send))
+        await finish.callback(press)
+        assert '마쳤어요' in replies[-1][0]
+        await finish.callback(press)
+        assert '이미 끝난' in replies[-1][0]
+        await settle(x)
+    asyncio.run(scenario())
+
+
+def test_simultaneous_commands_never_finalize_the_new_meeting(bot, store):
+    async def scenario():
+        x = bot.meetings
+        x.adapter._voice_receivers = Same(); x.adapter._voice_clients = Same()
+        replies = await asyncio.gather(*(x.open(bot.guild, bot.voice, bot.text, bot.user) for _ in range(2)))
+        assert '시작했어요' in replies[0][0] and '기록하고 있어요' in replies[1][0]
+        ident = x.live[1].ident
+        assert store.get(ident)['state'] == 'recording' and not x.finalizing
+        await asyncio.gather(x.stop(bot.guild), x.open(bot.guild, None, bot.text, bot.user))
+        await settle(x)
+        assert store.db.execute('SELECT count(*) FROM meetings').fetchone()[0] == 1
+    asyncio.run(scenario())
+
+
+def test_everyone_recorded_was_told_first(bot, store):
+    async def scenario():
+        x, call = bot.meetings, Text()
+        bot.text.hidden = {43, 44}
+        call.members = [MEMBERS[42], MEMBERS[43], MEMBERS[8]]
+        await x.start(bot.guild, call, bot.text, bot.user)
+        ident = x.live[1].ident
+        assert '<@42>' in bot.text.sent[0][0] and '<@43>' not in bot.text.sent[0][0] and '<@43>' in call.sent[0][0]
+        await x.capture(1, [(42, PCM), (43, PCM), (8, PCM)])
+        assert store.counts(ident) == {'audio': 2}  # Another bot's music is not a participant.
+        async def closed(*_, **__): raise PermissionError
+        send, call.send = call.send, closed
+        call.members.append(MEMBERS[44])
+        await x.capture(1, [(44, PCM), (44, PCM)])  # A late guest who could not be told.
+        assert store.counts(ident) == {'audio': 2} and '1명은 기록하지 않고' in await x.status(x.live[1])
+        call.send = send
+        x.live[1].retry.clear()  # Half a minute later the notice gets through.
+        await x.capture(1, [(44, PCM)])
+        assert store.counts(ident) == {'audio': 3} and '않고 있어요' not in await x.status(x.live[1])
+        await x.cancel(bot.guild)
+        await settle(x)
+    asyncio.run(scenario())
+
+
+def test_nobody_is_recorded_before_the_notice_is_out(bot, store):
+    async def scenario():
+        x, call, moved, sending = bot.meetings, Text(), Text(hidden={44}), asyncio.Event()
+        bot.text.hidden = {44}
+        call.members = [MEMBERS[42]]
+        await x.start(bot.guild, call, bot.text, bot.user)
+        ident = x.live[1].ident
+        async def slow(*_, **__):
+            await sending.wait()
+            raise ConnectionError
+        call.send = slow
+        both = asyncio.gather(x.capture(1, [(44, PCM)]), x.capture(1, [(44, PCM)]))
+        await asyncio.sleep(0.05)
+        assert not store.counts(ident)
+        released = time.monotonic()
+        sending.set()
+        await both
+        assert not store.counts(ident) and x.live[1].retry[44] >= released + voice.RETRY_SECONDS
+        x.adapter._voice_clients[1].channel = moved  # Moved to a call whose chat the guest cannot open.
+        x.live[1].retry.clear()
+        await x.capture(1, [(44, PCM)])
+        assert not store.counts(ident) and not moved.sent
+        await x.cancel(bot.guild)
+        async def refused(*_, **__): raise PermissionError
+        bot.text.send = refused
+        assert '들어가지 못했어요' in await x.start(bot.guild, bot.voice, bot.text, bot.user)
+        assert not x.live and store.unfinished() is None
+        await settle(x)
+    asyncio.run(scenario())
+
+
+def test_leftover_audio_waits_for_the_running_meeting(bot, store, monkeypatch):
+    pause = asyncio.sleep
+    monkeypatch.setattr(voice.asyncio, 'sleep', lambda s: pause(min(s, 0.02)))
+    async def scenario():
+        x = bot.meetings
+        ident = store.create('이전', 'discord', channel='10')
+        store.add(ident, '정욱', 0, 1, write_audio=lambda p: voice.write_wav(p, PCM))
+        store.end(ident)
+        running = x.workers['지금 회의'] = Process()
+        running.returncode = None
+        await x.resume(bot.guild, {ident})
+        await pause(0.1)
+        assert not bot.commands and ident in x.finalizing
+        running.returncode = 0
+        await settle(x)
+        assert ['transcribe' in args for args, _ in bot.commands] == [True, False]
+        assert bot.text.sent[0][0].startswith('# 회의록') and not x.finalizing
+    asyncio.run(scenario())
+
+
+def test_leftovers_wait_for_a_choice_and_all_are_handled(bot, store):
+    async def scenario():
+        x = bot.meetings
+        x.adapter._voice_receivers = Same(); x.adapter._voice_clients = Same()
+        def leave():
+            for n in range(2):
+                ident = store.create(f'남은 {n}', 'discord', channel='10')
+                store.add(ident, '정욱', 0, 1, write_audio=lambda p: voice.write_wav(p, PCM))
+                store.end(ident)
+        leave()
+        reply, view = await x.open(bot.guild, None, bot.text, bot.user)
+        assert '2개' in reply and not x.finalizing and not bot.commands  # Nothing is sent to a model yet.
+        later = store.create('나중에 남은 회의', 'discord', channel='10')
+        store.end(later)
+        async def quiet(*_, **__): pass
+        await view.items[1].callback(NS(response=NS(defer=quiet), followup=NS(send=quiet)))
+        assert [r['id'] for r in store.leftovers()] == [later]  # The old button never named this one.
+        store.discard(later)
+        assert not store.leftovers() and not list(store.root.glob('*.wav'))
+        leave()
+        status = [403]
+        async def forbidden(content, **_):
+            error = PermissionError(); error.status = status[0]
+            raise error
+        bot.text.send = forbidden
+        idents = {r['id'] for r in store.leftovers()}
+        for ident in idents:
+            m.transcribe(store, ident, lambda _: [])
+            m.summarize(store, ident, lambda _: '{}')
+        assert '회의 2개' in await x.resume(bot.guild, idents)
+        await settle(x)
+        assert {r['id'] for r in store.leftovers()} == idents  # Permission can be given back, so both are kept.
+        assert not any('transcribe' in args for args, _ in bot.commands)  # Finished minutes need no speech model.
+        status[0] = 404
+        await x.resume(bot.guild, idents)
+        await settle(x)
+        assert not store.leftovers()
+    asyncio.run(scenario())
+
+
+def test_heard_lines_expire_with_the_transcript(store):
+    ident = store.create('', 'discord', started=time.time() - 91 * 86400)
+    store.add(ident, '정욱', 0, 1, text='사적인 이야기예요')
+    m.summarize(store, ident, lambda _: '{}')
+    assert '사적인' in store.get(ident)['minutes']
+    store.expire()
+    assert '사적인' not in store.get(ident)['minutes'] and m.render(store.get(ident), json.loads(store.get(ident)['minutes']))
+
+
+def test_quotes_expire_but_written_items_stay(store):
+    ident = store.create('', 'discord', started=time.time() - 91 * 86400)
+    n = store.add(ident, '정욱', 0, 1, text='로그인은 금요일까지 하기로 해요')
+    m.summarize(store, ident, lambda _: json.dumps({'decisions': [item(n, '금요일까지 하기로', '로그인 일정 확정')]}))
+    assert '금요일까지 하기로' in store.get(ident)['minutes']
+    store.expire()
+    kept = store.get(ident)
+    assert '금요일까지 하기로' not in kept['minutes'] and '로그인 일정 확정' in m.render(kept, json.loads(kept['minutes']))
+
+
+def test_old_button_applies_to_the_running_meeting(bot, store):
+    async def scenario():
+        x = bot.meetings
+        await x.start(bot.guild, bot.voice, bot.text, bot.user)
+        refuse = bot.text.sent[0][1]['view'].items[0]
+        await x.stop(bot.guild)
+        await x.start(bot.guild, bot.voice, bot.text, bot.user)
+        async def reply(*args, **kwargs): pass
+        await refuse.callback(NS(user=NS(id=43), response=NS(send_message=reply)))
+        assert x.live[1].refused == {43}
+        await x.cancel(bot.guild)
+        await settle(x)
+    asyncio.run(scenario())
+
+
+def test_leftover_without_channel_is_kept_unposted_and_failed_end_can_retry(bot, store, monkeypatch):
+    async def scenario():
+        x = bot.meetings
+        ident = store.create('', 'discord', channel='77')
+        original = m.MeetingStore.end
+        def locked(*_): raise OSError('locked')
+        monkeypatch.setattr(m.MeetingStore, 'end', locked)
+        assert '1개는 처리하지 못했어요' in await x.resume(bot.guild, {ident})
+        assert not x.finalizing
+        monkeypatch.setattr(m.MeetingStore, 'end', original)
+        assert '보관만' in await x.resume(bot.guild, {ident})
+        await settle(x)
+        assert not bot.text.sent and store.get(ident)['state'] == 'ended'
+    asyncio.run(scenario())
+
+
+def test_posted_minutes_carry_the_chosen_title(store, monkeypatch, capsys):
+    ident = store.create('', 'discord')
+    store.add(ident, '정욱', 0, 1, text='로그인 일정을 정해요')
+    store.end(ident)
+    from oijwef098234.gujeuk_ai import inference
+    monkeypatch.setitem(sys.modules, 'hermes_cli', NS())
+    monkeypatch.setitem(sys.modules, 'hermes_cli.config', NS(load_env=dict))
+    monkeypatch.setattr(inference.ReadOnlyInference, 'ask', lambda *_: '{"title":"로그인 일정","summary":["일정"]}')
+    monkeypatch.setattr(sys, 'argv', ['meeting', 'summarize', '--id', ident, '--root', str(store.root)])
+    m.main()
+    assert json.loads(capsys.readouterr().out)['minutes'].startswith('# 로그인 일정 회의록')
+
+
+def test_one_damaged_recording_does_not_cost_its_neighbours(store):
+    ident = store.create('', 'discord')
+    for start in (0, 2, 4):
+        store.add(ident, '정욱', start, start + 1, write_audio=lambda p: voice.write_wav(p, PCM))
+    store.audio(ident, 2).write_bytes(b'broken')
+    store.end(ident)
+    m.transcribe(store, ident, lambda _: [(0, '네', False)])
+    assert store.counts(ident) == {'done': 2, 'failed': 1}
+
+
+def test_empty_minutes_still_say_what_was_left_out(store):
+    ident = store.create('', 'discord')
+    for n in range(30):
+        store.add(ident, '정욱', n, n + 1, text=f'{n}번째 이야기예요')
+    text = m.render(store.get(ident), m.summarize(store, ident, lambda _: json.dumps({'decisions': [item(1, '없는 인용이에요')]})))
+    assert '1개는 뺐어요' in text and '뒤의 발언 10개' in text
+
+
+def test_everyone_leaving_ends_the_meeting(bot, store, monkeypatch):
+    monkeypatch.setattr(voice, 'EMPTY_SECONDS', 0.05)
+    pause = asyncio.sleep
+    monkeypatch.setattr(voice.asyncio, 'sleep', lambda s: pause(min(s, 0.02)))
+    async def scenario():
+        x = bot.meetings
+        await x.start(bot.guild, bot.voice, bot.text, bot.user)
+        ident = x.live[1].ident
+        await pause(0.1)
+        bot.voice.members = [NS(id=43, bot=False, mention='<@43>')]  # The starter left; the talk goes on.
+        await pause(0.15)
+        assert 1 in x.live
+        bot.voice.members = [NS(id=9, bot=True, mention='')]
+        await pause(0.3)
+        await settle(x)
+        assert not x.live and store.get(ident)['state'] == 'ended'
+        assert any(c.startswith('# 회의록') for c, _ in bot.text.sent)
+    asyncio.run(scenario())
+
+
 def test_failed_start_saves_nothing_and_restart_can_finish(bot, store):
     async def scenario():
         x = bot.meetings
         async def denied(channel): raise PermissionError
         join, x.adapter.join_voice_channel = x.adapter.join_voice_channel, denied
-        assert '들어가지 못했어요' in await x.start(bot.guild, bot.voice, bot.text, bot.user, '')
+        assert '들어가지 못했어요' in await x.start(bot.guild, bot.voice, bot.text, bot.user)
         assert not x.live and store.unfinished() is None
         ident = store.create('재시작 전 회의', 'discord', channel='10')
         x.adapter.join_voice_channel = join
-        assert '끝나지 않은' in await x.start(bot.guild, bot.voice, bot.text, bot.user, '')
-        assert '<#10>' in await x.stop(bot.guild, NS(id=77))
-        assert '회의를 마쳤어요' in await x.stop(bot.guild, bot.text)
+        assert '끝나지 않은' in await x.start(bot.guild, bot.voice, bot.text, bot.user)
+        assert '회의 1개' in await x.resume(bot.guild, {ident})
         await settle(x)
         assert store.get(ident)['state'] == 'ended'
     asyncio.run(scenario())
@@ -463,7 +793,7 @@ def test_only_team_pm_can_run_the_command(bot):
         bot.meetings.adapter._check_slash_authorization = allowed
         for guild, roles in ((access.GUILD_ID, []), ('1', list(access.PM_ROLE_IDS))):
             await voice.handle(bot.meetings, NS(guild=NS(id=guild), user=NS(id=1, roles=[NS(id=r) for r in roles]),
-                response=NS(send_message=send)), 'start', '')
+                response=NS(send_message=send)))
         assert len(replies) == 2 and all('PM만' in r for r in replies)
     asyncio.run(scenario())
 

@@ -76,7 +76,8 @@ def backup(store, discord_store, root):
     from .messaging import MessageStore
     outbox = MessageStore.backup_existing(root.parent/'discord-outbox.db', target/'discord-outbox.db')
     meetings = MessageStore.backup_existing(root.parent/'meetings/meetings.db', target/'meetings.db')
-    return {'backup': target.name, 'verified_databases': 2 + int(outbox) + int(meetings)}
+    kept = [MessageStore.backup_existing(root.parent/name, target/name) for name in ('personal-notes.db', 'pm-preferences.db')]
+    return {'backup': target.name, 'verified_databases': 2 + int(outbox) + int(meetings) + sum(kept)}
 
 
 def main():

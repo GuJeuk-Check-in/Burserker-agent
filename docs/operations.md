@@ -6,7 +6,7 @@ EC2의 실제 운영 소스를 가져와 기능별로 최초 커밋을 만들었
 `ec2-import-manifest.json`에 있어요. 개인 일정 UI는 이전 저장소에 남아요.
 
 ## GitHub → EC2 Docker
-`main` push → Agent CI(오프라인 테스트·비밀 검사·두 Docker 이미지 빌드·실제 Hermes
+`main` push → Agent CI(오프라인 테스트·비밀 검사·Docker 이미지 빌드·실제 Hermes
 세션 직렬화) → EC2가 해당 push SHA의 CI 성공을 확인 → 불변 release 디렉터리 →
 실행 입력의 내용 비교 → 필요한 이미지 빌드·서비스만 갱신해요. 실제 실행 변경이
 있을 때만 두 SQLite 온라인 백업을 먼저 수행해요.
@@ -24,6 +24,8 @@ Dockerfile·pyproject·lock 변경 시 worker 이미지를 자동으로 새 SHA 
 ### 불필요한 컨테이너 교체 방지
 - `scripts/deploy_plan.py`가 파일 이름·내용과 이미지 입력을 해시해요. 문서·테스트·
   Figma 등록 도구만 바뀌면 Docker 빌드·재생성·DB 백업을 하지 않아요.
+- 아래 서비스별 설명은 이전 4개 컨테이너 구조의 규칙이에요. 단일 구조에서는 `hermes` 하나만
+  대상이고, 실행 입력이 바뀌면 그 컨테이너를 교체해요.
 - 서비스별 불변 소스 경로를 유지해요. 단순히 `--force-recreate`만 제거하면
   매 커밋마다 바뀌는 bind 경로 때문에 여전히 전부 교체되는 문제를 피했어요.
 - Hermes 패치 이미지와 worker 의존성 이미지는 입력이 바뀔 때만 빌드해요.
@@ -31,6 +33,8 @@ Dockerfile·pyproject·lock 변경 시 worker 이미지를 자동으로 새 SHA 
 - 게이트웨이 재시작 전, 응답 중인 세션이나 실행 중인 wiki가 확인되면 다음
   배포 주기로 미뤄요. 이미지 빌드 후에도 다시 검사해요. 이 검사는 admission을
   잠그는 원자적 drain은 아니므로 새 질문과의 모든 경합을 방지한다고 주장하지 않아요.
+- 자동 배포는 제한 시간 안에 교체와 롤백을 마칠 수 없으면 컨테이너를 멈추기 전에 미뤄요.
+  빌드한 이미지는 캐시에 남아 다음 주기에 이어서 진행해요.
 - 컨테이너가 실행 중이고 재시작/OOM 상태가 아닌지 확인해요. Hermes 교체 시에는
   새로 작성된 게이트웨이 상태와 Discord 연결까지 확인한 뒤 성공 기록을 교체해요.
   실패 시 성공 SHA를 전진시키지 않으며, 데이터 자동 복원·삭제는 하지 않아요.
@@ -39,11 +43,10 @@ Dockerfile·pyproject·lock 변경 시 worker 이미지를 자동으로 새 SHA 
 - `deploy.py --revision <SHA> --plan`은 불변 release와 계획만 준비하고 Docker나
   DB를 변경하지 않아요. 운영 중 main의 정확한 SHA/CI 확인은 pull_deploy가 담당해요.
 
-에이전트는 gateway·Discord collector·업무 worker·Notion browser reader 4개예요.
-분리된 browser는 업무 DB·모델/Discord 자격 증명을 마운트하지 않아요. reader와
-worker는 같은 의존성 이미지를 공유해요. 컨테이너 수와 이미지 레이어 사용량은
-같은 개념이 아니며, 종료 이력의 마지막 메모리 값은 현재 사용량이 아니에요.
-모니터 화면의 같은 이름 EXITED/UP만으로 실제 중복 실행을 판단하지 않아요.
+현재 운영 구조는 `gujeuk-pm-hermes` 컨테이너 하나예요. 그 안에서 gateway와
+collector·worker·reader 프로세스가 함께 돌아요. 구조와 격리 범위는
+`consolidation.md`가 기준이에요. `compose.agent.yaml`과 `deploy/imported/`의
+4개 컨테이너 구성은 롤백과 이력 보존용이에요.
 기존 Caddy·Redis·다른 애플리케이션은 이 배포 대상이 아니에요.
 
 실제 CPU/메모리 peak와 호스트 여유를 측정하기 전에는 한도를 임의로 낮추거나
@@ -58,6 +61,32 @@ GitHub API의 quota/secondary 403·429는 `deploy-ci.json`에 재시도 시각�
 보존하고, 그 전에는 새 main이 생겨도 API를 다시 호출하지 않아요. 인증/접근
 403과 quota를 구분하며 정확한 SHA의 성공 CI를 우회하지 않아요. CI 대기나
 backoff로 oneshot이 종료된 것은 배포 완료가 아니므로 `deployed.json`을 확인해요.
+
+## 백업 용량
+백업 합계가 1GiB 이상이거나 디스크 여유가 1GiB 미만이면 새 백업을 만들지 않아요.
+배포는 서비스를 멈추기 전에 `ops backup-check`로 이를 확인하고, 실패하면 기존 봇을
+그대로 둔 채 배포만 실패해요. 자동 삭제는 없어요. 정리는 소유자가 직접 해요.
+
+실행 중인 컨테이너의 코드는 이전 release라 `prune`을 모를 수 있어요. EC2 호스트에서 관리 checkout의
+코드로 실행해요. 표준 라이브러리만 쓰므로 별도 설치는 필요 없어요.
+
+`PYTHONPATH=/home/ubuntu/gujeuk-pm/code/src python3 -B -m oijwef098234.gujeuk_ai.ops prune --state /home/ubuntu/gujeuk-pm/data/pm-workspace --keep 14`
+
+기본은 삭제 대상만 보여줘요. 확인한 뒤 `--apply`를 붙이면 완전한 백업 중 최신 14개만
+남겨요. 불완전하거나 이름이 다른 폴더는 건드리지 않아요. 최소 보존 수는 3개예요.
+
+## 프롬프트
+봇은 범용 도우미예요. 상시 안내와 기능별 사용법의 원본은 `gujeuk_ai/guide.py`이고,
+모델은 `op=help`로 필요한 주제만 읽어요. 권한·확인·발송 제한은 프롬프트가 아니라 코드가 검사해요.
+서버의 `SOUL.md`는 Git 배포로 바뀌지 않아요. 새 release 배포 후 checkout에서 한 번 실행해요.
+
+`docker exec -i --user hermes -e PYTHONPATH=/opt/data/workspace/gujeuk-pm/src gujeuk-pm-hermes /opt/hermes/.venv/bin/python - < scripts/update_persona.py`
+
+변경 여부를 확인하고 마지막 `-` 뒤에 `--apply`를 붙여 적용해요. 이전 파일은 백업해요.
+
+## 소유자 PC에서 접속
+`GUJEUK_AI_SSH_TARGET=사용자@호스트`를 환경 변수로 설정해야 해요. 주소는 저장소에 두지 않아요.
+원격 앱과 `scripts/enroll_figma.py`가 이 값을 써요.
 
 ## 읽기 범위와 빠짐 추적
 - Discord: 구즉 guild만, 타 guild/DM 제외. 최근 증분+누락 복구와 전체 과거 역방향
@@ -121,7 +150,7 @@ Git/Docker context에서 제외해요. 개인 SecondBrain은 복제하지 않아
 
 ### 보고 형식·승인 대기열
 
-기본 현황은 현재 상태 → 주요 제약 → 다음 확인(최대 3개)로 요약하고 통계는 요청할 때만 펼쳐요.
+업무 현황은 형식 요청이 없으면 현재 상태 → 주요 제약 → 다음 확인으로 요약하고 통계는 요청할 때만 펼쳐요.
 출처 요청에는 일정/날짜 각각에 실제 읽은 원문 URL을 붙여요. 이 정책은 스킬뿐 아니라
 항상 노출되는 `gujeuk_pm` 도구 설명에도 주입돼요. `citation_sources`는 검색 결과의 실제 URL만
 반환하며, 접근 제한으로 원문이 걸러지면 출처 포인터도 함께 걸러요.

@@ -11,6 +11,7 @@ import pytest
 
 @pytest.fixture
 def enrollment(monkeypatch):
+    monkeypatch.setenv('GUJEUK_AI_SSH_TARGET', 'owner@server.test')
     path = Path(__file__).resolve().parents[1] / 'scripts' / 'enroll_figma.py'
     spec = importlib.util.spec_from_file_location('enroll_figma', path)
     assert spec is not None and spec.loader is not None
@@ -90,3 +91,11 @@ def test_ssh_errors_are_sanitized(enrollment):
     assert '키 인증 실패' in enrollment.ssh_failure('Permission denied: fixture-token')
     assert '호스트 키 확인 실패' in enrollment.ssh_failure('Host key verification failed: fixture-token')
     assert 'fixture-token' not in enrollment.ssh_failure('arbitrary failure: fixture-token')
+
+
+def test_missing_target_stops_before_ssh_or_token(enrollment, monkeypatch, capsys):
+    monkeypatch.delenv('GUJEUK_AI_SSH_TARGET')
+    monkeypatch.setattr(enrollment.subprocess, 'run', lambda *a, **kw: pytest.fail('no SSH'))
+    monkeypatch.setattr(enrollment.getpass, 'getpass', lambda _: pytest.fail('no token'))
+    assert enrollment.main() == 1
+    assert 'GUJEUK_AI_SSH_TARGET' in capsys.readouterr().out

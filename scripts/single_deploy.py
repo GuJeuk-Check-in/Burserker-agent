@@ -8,6 +8,8 @@ import time
 
 LEGACY = ['gujeuk-pm-collector-1', 'gujeuk-pm-pm-worker-1', 'gujeuk-pm-notion-reader']
 GATEWAY = 'gujeuk-pm-hermes'
+# Stop 75 + backup 120 + up 60 + readiness 120 + children 90, then rollback readiness 120 and slack.
+CUTOVER_SECONDS = 700
 
 
 def single_compose(base, release, service):
@@ -55,7 +57,13 @@ def rollback(base, previous, run):
         run(['docker', 'start', *LEGACY])
 
 
-def deploy_single(release, previous, plan, *, base, run, idle, ready):
+def backup_preflight(base, release, run):
+    """A backup that cannot succeed must fail while the old service still runs."""
+    run(['python3', '-m', 'oijwef098234.gujeuk_ai.ops', 'backup-check',
+         '--state', base / 'data/pm-workspace'], env=os.environ | {'PYTHONPATH': str(release / 'src')})
+
+
+def deploy_single(release, previous, plan, *, base, run, idle, ready, deadline=None):
     if plan.get('topology') != 'single':
         raise ValueError('single_plan_required')
     image = plan['images']['hermes']['image']
@@ -72,6 +80,7 @@ def deploy_single(release, previous, plan, *, base, run, idle, ready):
         return
     command, env = single_compose(base, release, plan['services']['hermes'])
     run(command + ['config', '--quiet'], env=env)
+    backup_preflight(base, release, run)
     if plan['builds']:
         run(['docker', 'build', '-f', release / 'services/gujeuk_pm/Dockerfile.single', '-t', image, release])
     if not idle():
@@ -86,14 +95,19 @@ def deploy_single(release, previous, plan, *, base, run, idle, ready):
     migrating = previous.get('topology') != 'single'
     # Freeze all old writers before snapshot and before starting ANY new writer.
     names = [GATEWAY] + (LEGACY if migrating else [])
+    backup_preflight(base, release, run)  # Building may have consumed disk space.
+    if deadline is not None and deadline - time.monotonic() < CUTOVER_SECONDS:
+        # Being killed between stop and up would leave the bot down. The image is cached for the next tick.
+        print(json.dumps({'deployment': 'deferred_not_enough_time_for_cutover'}))
+        return
     try:
-        run(['docker', 'stop', '-t', '60', *names])
+        run(['docker', 'stop', '-t', '60', *names], timeout=75)
         run(['python3', '-m', 'oijwef098234.gujeuk_ai.ops', 'backup',
              '--state', base / 'data/pm-workspace', '--discord-state', base / 'data/pm-discord',
              '--collector', release / 'services/gujeuk_pm/collector.py'],
-            env=os.environ | {'PYTHONPATH': str(release / 'src')})
+            env=os.environ | {'PYTHONPATH': str(release / 'src')}, timeout=120)
         started = time.time()
-        run(command + ['up', '-d', '--no-build', '--no-deps', 'hermes'], env=env)
+        run(command + ['up', '-d', '--no-build', '--no-deps', 'hermes'], env=env, timeout=60)
         ready(['hermes'], started, timeout=120)
         supervised(run)
     except Exception:

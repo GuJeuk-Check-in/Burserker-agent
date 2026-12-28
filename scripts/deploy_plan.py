@@ -6,6 +6,7 @@ SERVICES = ('hermes', 'collector', 'pm-worker', 'notion-reader')
 HERMES_IMAGE_INPUTS = (
     'services/gujeuk_pm/Dockerfile.hermes', 'services/gujeuk_pm/concurrency.py',
     'services/gujeuk_pm/hermes_patches.py', 'services/gujeuk_pm/discord_mentions.py',
+    'services/gujeuk_pm/meeting_voice.py',
 )
 WORKER_IMAGE_INPUTS = ('services/gujeuk_pm/Dockerfile', 'pyproject.toml', 'uv.lock')
 # Conservative dependency groups: shared application code restarts its consumers,
@@ -97,7 +98,7 @@ def make_plan(release, previous, *, force_worker=False):
 def make_single_plan(release, previous, *, force=False):
     image_inputs = ('services/gujeuk_pm/Dockerfile.single', 'services/gujeuk_pm/single',
                     'services/gujeuk_pm/concurrency.py', 'services/gujeuk_pm/hermes_patches.py',
-                    'services/gujeuk_pm/discord_mentions.py', 'uv.lock')
+                    'services/gujeuk_pm/discord_mentions.py', 'services/gujeuk_pm/meeting_voice.py', 'uv.lock')
     inputs = ('src', 'services/gujeuk_pm/collector.py', 'services/gujeuk_pm/plugin',
               'services/gujeuk_pm/agent-skill', 'scripts/gateway_policy.py', 'compose.single.yaml')
     old = previous.get('services', {}).get('hermes', {})

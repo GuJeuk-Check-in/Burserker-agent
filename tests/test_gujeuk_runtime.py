@@ -11,6 +11,11 @@ def req(op, data=None, key='key'):
     return {'id': key, 'op': op, 'data': data or {}}
 
 
+@pytest.fixture(autouse=True)
+def ssh_target(monkeypatch):
+    monkeypatch.setenv('GUJEUK_AI_SSH_TARGET', 'owner@server.test')
+
+
 @pytest.fixture
 def store(tmp_path):
     value = Workspace(tmp_path / 'workspace.db')
@@ -228,3 +233,15 @@ def test_discord_watermark_and_readonly_restart(tmp_path):
         assert reopened.archive_cursor('/route') == 'cursor'
     finally:
         reopened.db.close()
+
+
+def test_rpc_targets_single_container_and_requires_configured_host(monkeypatch):
+    from oijwef098234.gujeuk_ai.sync import rpc_command
+    command = rpc_command()
+    assert command[-2] == 'owner@server.test'
+    assert 'gujeuk-pm-hermes' in command[-1] and '--state /opt/data/pm-workspace' in command[-1]
+    assert 'pm-worker' not in command[-1]
+    for bad in ('', '-oProxyCommand=x', 'a b'):
+        monkeypatch.setenv('GUJEUK_AI_SSH_TARGET', bad)
+        with pytest.raises(ValueError):
+            rpc_command()

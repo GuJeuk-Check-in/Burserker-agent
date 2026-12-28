@@ -80,3 +80,27 @@ def test_network_backoff_and_symlink_rejection(deploy,monkeypatch):
     {'X-RateLimit-Reset':'999999999999'}])
 def test_retry_headers_are_bounded(deploy,headers):
     assert 1060<=deploy.retry_time(headers,1000)<=87400
+
+
+def test_deploy_gets_a_time_limit_below_the_hard_kill(deploy,monkeypatch):
+    calls=[]
+    origin='https://github.com/GuJeuk-Check-in/Burserker-agent.git'
+    monkeypatch.setattr(deploy,'output',lambda args:origin if 'get-url' in args else '' if 'status' in args else 'a'*40)
+    monkeypatch.setattr(deploy,'verified_ci',lambda revision:True)
+    monkeypatch.setattr(deploy.subprocess,'run',lambda args,**kw:calls.append((args,kw)))
+    deploy.main()
+    args,kw=calls[-1]
+    assert int(args[args.index('--time-limit')+1])<kw['timeout']
+
+
+def test_older_poller_still_gets_a_deadline(monkeypatch):
+    # The first rollout is started by the previous pull_deploy.py, which passes no limit.
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1]/'scripts'))
+    spec=importlib.util.spec_from_file_location('deploy_default_test',Path(__file__).parents[1]/'scripts/deploy.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    seen=[]
+    parse=module.argparse.ArgumentParser.parse_args
+    monkeypatch.setattr(module.argparse.ArgumentParser,'parse_args',
+                        lambda self:seen.append(parse(self,['--revision','invalid'])) or seen[0])
+    with pytest.raises(ValueError,match='invalid_revision'):module.main()
+    assert 0<seen[0].time_limit<900

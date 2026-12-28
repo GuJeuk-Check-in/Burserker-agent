@@ -192,6 +192,13 @@ def main():
                     raise RuntimeError('low_disk')
                 if store.path.stat().st_size > 512 * 1024 ** 2:
                     raise RuntimeError('workspace_size_limit')
+                if (args.state / 'meetings/meetings.db').is_file():
+                    from .meeting import MeetingStore
+                    meetings = MeetingStore(args.state / 'meetings')
+                    try:
+                        meetings.expire()
+                    finally:
+                        meetings.close()
                 from .notion_frontier import crawl
                 from .figma import collect_figma
                 result = tick(store, notion=lambda: crawl(store, args.state),

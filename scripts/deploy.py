@@ -30,9 +30,10 @@ def compose(release, image, *, worker_image='gujeuk-pm-worker:local', services=N
 
 def gateway_status():
     # Read only metadata, never profiles, credentials or message contents.
-    code = ('import json;from pathlib import Path;p=Path("/opt/data/gateway_state.json");'
+    code = ('import json,time;from pathlib import Path;m=Path("/opt/data/pm-workspace/meetings/active");p=Path("/opt/data/gateway_state.json");'
             'd=json.loads(p.read_text());print(json.dumps({"active":d.get("active_agents"),'
             '"gateway":d.get("gateway_state"),"discord":d.get("platforms",{}).get("discord",{}).get("state"),'
+            '"meeting":m.is_file() and time.time()-m.stat().st_mtime<120,'
             '"modified":p.stat().st_mtime}))')
     result=run(['docker','exec','--user','hermes','gujeuk-pm-hermes','/opt/hermes/.venv/bin/python','-c',code],
                capture_output=True,text=True,timeout=10)
@@ -53,7 +54,7 @@ def gateway_idle():
         jobs = [run(['systemctl','show',name,'-p','ActiveState','--value'],
                     capture_output=True,text=True,timeout=5).stdout.strip()
                 for name in ('burserker-wiki.service', 'gujeuk-pm-analysis.service', 'gujeuk-pm-backup.service')]
-        return (type(status['active']) is int and status['active']==0
+        return (type(status['active']) is int and status['active']==0 and not status.get('meeting')
                 and all(state in {'inactive','failed'} for state in jobs))
     except (subprocess.SubprocessError,ValueError,KeyError,OSError):
         return False
@@ -107,7 +108,11 @@ def main():
     parser.add_argument('--revision',required=True)
     parser.add_argument('--build-worker',action='store_true')
     parser.add_argument('--plan',action='store_true',help='Prepare an immutable release and print the plan; no Docker/runtime changes')
+    parser.add_argument('--time-limit',type=int,default=880,
+                        help='Seconds until the caller kills this process; a cutover that may not fit is deferred. '
+                             'The default protects a rollout started by an older pull_deploy.py (hard kill at 900)')
     args=parser.parse_args()
+    deadline=time.monotonic()+args.time_limit
     if not re.fullmatch('[0-9a-f]{40}',args.revision):raise ValueError('invalid_revision')
     repo=Path(__file__).resolve().parents[1]
     if not (BASE/'data').is_dir():raise ValueError('existing_production_state_required')
@@ -126,7 +131,7 @@ def main():
         if plan.get('topology') == 'single':
             from single_deploy import deploy_single
             deploy_single(release, previous, plan, base=BASE, run=run,
-                          idle=gateway_idle, ready=wait_ready)
+                          idle=gateway_idle, ready=wait_ready, deadline=deadline)
             return
         image=plan['images']['hermes']['image']
         worker_image=plan['images']['worker']['image']

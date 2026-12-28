@@ -93,7 +93,9 @@ def main():
     if state.is_file() and json.loads(state.read_text()).get('revision')==revision:return
     if not verified_ci(revision):return
     subprocess.run(['git','-C',str(ROOT),'checkout','--detach',revision],check=True,timeout=30)
-    subprocess.run([sys.executable,str(ROOT/'scripts/deploy.py'),'--revision',revision],check=True,timeout=900)
+    # The child limit is lower than this hard kill, so it can decline a cutover it cannot finish.
+    subprocess.run([sys.executable,str(ROOT/'scripts/deploy.py'),'--revision',revision,'--time-limit','880'],
+                   check=True,timeout=900)
 
 
 if __name__=='__main__':main()

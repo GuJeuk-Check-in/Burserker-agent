@@ -36,6 +36,11 @@ jobs:
           docker run -d --name single-smoke --network none -e BURSERKER_WORKERS_ENABLED=0 burserker-single-ci sleep 60
           docker exec single-smoke /opt/hermes/.venv/bin/python -c "from pathlib import Path; import time; deadline=time.monotonic()+30; p=Path('/run/service/pm-workers'); exec('while not p.exists() and time.monotonic()<deadline: time.sleep(0.2)'); assert p.exists(); assert Path('/proc/1/comm').read_text().strip()!='tini'"
           docker stop single-smoke
+      - name: Verify meeting voice hooks, codec and offline speech model
+        run: |
+          docker run --rm --network none --entrypoint /opt/hermes/.venv/bin/python burserker-single-ci -c "import ctypes.util,discord; discord.opus.load_opus(ctypes.util.find_library('opus')); discord.opus.Decoder(); import nacl.secret,davey"
+          docker run --rm --network none --user 1000 -w /opt/hermes --entrypoint /opt/hermes/.venv/bin/python burserker-single-ci -c "import discord; from discord import app_commands; from burserker_meeting import register; from types import SimpleNamespace as N; t=app_commands.CommandTree(discord.Client(intents=discord.Intents.none())); register(N(),t); assert t.get_command('회의').to_dict(t)['options']; from plugins.platforms.discord.adapter import VoiceReceiver as V; assert all(hasattr(V,n) for n in ('flush_pending','check_silence'))"
+          docker run --rm --network none --user 1000 -e HOME=/tmp -v "$PWD/src:/src:ro" -e PYTHONPATH=/src --entrypoint /opt/pm/bin/python burserker-single-ci -c "import wave; w=wave.open('/tmp/a.wav','wb'); w.setparams((1,2,16000,0,'NONE','')); w.writeframes(b'\0'*64000); w.close(); from oijwef098234.gujeuk_ai.meeting import whisper; assert whisper()('/tmp/a.wav')==''"
       - name: Test actual session serialization in the patched image
         run: >-
           docker run --rm --network none --entrypoint /opt/hermes/.venv/bin/python

@@ -19,6 +19,8 @@ SETTINGS = {
     'image_gen': {'provider': 'openai-codex'},  # The ChatGPT account the bot already uses; no new key.
     'delegation': {'max_concurrent_children': 2, 'max_iterations': 40, 'max_spawn_depth': 1},
     'skills': {'write_approval': True},  # Members may use skills; changing them waits for the owner.
+    # Hermes hides plugin tools behind a search step; the team tool must be as visible as web search.
+    'tools': {'tool_search': {'enabled': 'off'}},
     'stt': {'enabled': True, 'provider': 'local', 'language': 'ko'},  # HERMES_LOCAL_STT_COMMAND in compose.
 }
 

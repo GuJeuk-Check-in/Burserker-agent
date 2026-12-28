@@ -59,11 +59,8 @@ def voice_patch(text):
         '            allowed = self._allowed_user_ids\n            candidates = [',
         '''            allowed = self._allowed_user_ids
             if getattr(self, "_burserker_meeting_live", bool)():
-                # A guess among several people would record one under another's name.
-                humans = [m.id for m in channel.members if not m.bot]
-                if len(humans) != 1:
-                    return 0
-                allowed = {str(humans[0])}
+                # The speaker may have just left: a guess could store someone who never consented.
+                return 0
             candidates = [''')
     text = replace_once(text,
         '        from tools.voice_mode_transcript import is_whisper_hallucination\n        tmp_f = ',

@@ -419,7 +419,7 @@ class Adapter:
 """
 
 
-def test_unknown_voice_is_guessed_only_for_a_sole_participant(monkeypatch):
+def test_unknown_voice_is_never_guessed_during_a_meeting(monkeypatch):
     patch = load('services/gujeuk_pm/hermes_patches.py').voice_patch
     text = patch(UPSTREAM)
     assert patch(text) == text
@@ -434,8 +434,8 @@ def test_unknown_voice_is_guessed_only_for_a_sole_participant(monkeypatch):
     assert infer(5) == 42  # Ordinary voice chat is unchanged.
     adapter._burserker_meetings.live[1] = object()
     assert infer(5) == 0
-    channel.members = [guest, helper, bot]
-    assert infer(5) == 43
+    channel.members = [owner, bot]  # The unidentified speaker has just left.
+    assert infer(5) == 0
 
 
 def test_failed_start_saves_nothing_and_restart_can_finish(bot, store):

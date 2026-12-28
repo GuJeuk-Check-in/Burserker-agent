@@ -108,9 +108,11 @@ def main():
     parser.add_argument('--revision',required=True)
     parser.add_argument('--build-worker',action='store_true')
     parser.add_argument('--plan',action='store_true',help='Prepare an immutable release and print the plan; no Docker/runtime changes')
-    parser.add_argument('--time-limit',type=int,help='Seconds until the caller kills this process; a cutover that may not fit is deferred')
+    parser.add_argument('--time-limit',type=int,default=880,
+                        help='Seconds until the caller kills this process; a cutover that may not fit is deferred. '
+                             'The default protects a rollout started by an older pull_deploy.py (hard kill at 900)')
     args=parser.parse_args()
-    deadline=time.monotonic()+args.time_limit if args.time_limit is not None else None
+    deadline=time.monotonic()+args.time_limit
     if not re.fullmatch('[0-9a-f]{40}',args.revision):raise ValueError('invalid_revision')
     repo=Path(__file__).resolve().parents[1]
     if not (BASE/'data').is_dir():raise ValueError('existing_production_state_required')

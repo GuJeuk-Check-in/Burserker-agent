@@ -98,6 +98,10 @@ def prepare_release(repo, revision):
             if member.issym() or member.islnk() or name.is_absolute() or '..' in name.parts or not (member.isdir() or member.isfile()):
                 raise ValueError('unsafe_release_archive')
         bundle.extractall(temp)
+    # The container's worker accounts read these mounts; the private umask must not lock them out.
+    # The release folder itself stays 0700, so other host accounts still cannot enter it.
+    for item in temp.rglob('*'):
+        item.chmod(0o755 if item.is_dir() else 0o644)
     (temp/'.release-sha').write_text(revision+'\n')
     os.replace(temp,target)
     return target

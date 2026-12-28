@@ -19,6 +19,9 @@ def invoke(params, *, runner=subprocess.run):
     if op in {'pm_preferences', 'save_pm_preference', 'remove_pm_preference'}:
         from .preferences import invoke as preferences
         return preferences(params)
+    if op in {'my_notes', 'remember', 'forget'}:
+        from .notes import invoke as notes
+        return notes(params)
     if op == 'help':
         from .guide import help_topic
         return {'ok': True, 'result': help_topic(params.get('query', ''))}

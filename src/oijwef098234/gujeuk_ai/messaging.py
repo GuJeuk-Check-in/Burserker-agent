@@ -13,7 +13,7 @@ from .access import AccessDenied, GUILD_ID, authorize, discord_get
 
 OPS = frozenset({'channels', 'prepare_message', 'send_message'})
 TEXT_TYPES = frozenset({0, 2, 5, 10, 11, 12, 13, 15})
-EMOJI = frozenset({'⭕', '❌', '✅', '👍', '👎'})
+EMOJI = frozenset({'⭕', '❌', '✅', '👍', '👎', '🔕'})
 VIEW, SEND, HISTORY, REACT, THREAD_SEND = 1 << 10, 1 << 11, 1 << 16, 1 << 6, 1 << 38
 
 
@@ -322,7 +322,7 @@ def deliver(payload, token, targets, *, get, write, finish):
         if 'embeds' in payload and [e.get('description') for e in confirmed.get('embeds', [])] != [e['description'] for e in payload['embeds']]:
             raise DeliveryError('review_preview_not_confirmed')
         receipt = {'message_id': message_id, 'channel_id': ident,
-            'url': f'https://discord.com/channels/{GUILD_ID}/{ident}/{message_id}', 'reaction_errors': []}
+            'url': f'https://discord.com/channels/{"@me" if payload.get("dm") else GUILD_ID}/{ident}/{message_id}', 'reaction_errors': []}
     except Exception:
         finish('unknown')
         raise DeliveryError('delivery_outcome_uncertain_do_not_resend') from None

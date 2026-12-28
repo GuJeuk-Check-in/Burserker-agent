@@ -10,7 +10,7 @@ PM_ROLE_IDS = frozenset({'1573296642025595021', '1573296736544493619'})
 READ_OPS = frozenset({'help', 'status', 'tasks', 'search', 'read_notion', 'wiki_search', 'wiki_status',
                       'channels', 'public_menu', 'meal_suggest', 'minutes_draft',
                       'read_public_url', 'search_public_web', 'read_discord',
-                      'meetings', 'recommend'})
+                      'meetings', 'recommend', 'my_notes', 'remember', 'forget'})
 WRITE_OPS = frozenset({'sync_requirement', 'pm_preferences', 'save_pm_preference', 'remove_pm_preference',
                        'create', 'propose', 'prepare_message', 'send_message',
                        'prepare_schedule', 'activate_schedule', 'schedules', 'cancel_schedule'})

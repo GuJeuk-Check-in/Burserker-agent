@@ -151,7 +151,7 @@ def test_unchanged_plan_is_reconsidered_the_next_day_and_own_words_are_no_eviden
         {'url': f'https://discord.com/channels/{access.GUILD_ID}/456/5', 'title': 'x', 'kind': 'discord',
          'content': p.MARK + '**내가 한 말**'}] if kind == 'discord' else []
     settings = p.config({'mode': 'proactive', 'channel_id': '456'}, Targets('123', world.fake.get))
-    assert '내가 한 말' not in str(p.gather(settings, '123', world.workspace, world.fake.get, s.evidence))
+    assert '내가 한 말' not in str(p.gather(settings, '123', world.workspace, world.fake.get, s.evidence, True))
 
 
 def test_bell_from_pm_stops_and_from_member_hushes(world):
@@ -186,9 +186,18 @@ def test_long_pages_do_not_push_out_minutes(world, monkeypatch):
     monkeypatch.setattr(p, 'minutes', lambda _: [{'url': 'meeting:1', 'title': '회의록', 'content': '정한 일'}])
     monkeypatch.setattr(p, 'filter_evidence', lambda result, *_, **__: result)
     world.workspace.search_documents = lambda q, kind, limit: [
-        {'url': f'https://{"discord.com" if kind == "discord" else kind}/{n}', 'title': 't', 'content': '가' * 9000, 'kind': kind} for n in range(12)]
-    urls = [d['url'] for d in p.gather(p.config({'mode': 'proactive', 'dm': True}, None), '123', world.workspace, world.fake.get, None)]
-    assert urls[0] == 'meeting:1' and sum('discord.com' in u for u in urls) == 6 and len(urls) == 13
+        {'url': f'https://{"discord.com" if kind == "discord" else kind + ".com"}/{n}', 'title': 't', 'content': '가' * 9000, 'kind': kind} for n in range(12)]
+    urls = [d['url'] for d in p.gather(p.config({'mode': 'proactive', 'dm': True}, None), '123', world.workspace, world.fake.get, None, True)]
+    assert urls[0] == 'meeting:1'
+    assert [sum(site in u for u in urls) for site in ('discord.com', 'github.com', 'notion.com')] == [5, 4, 4]
+
+
+def test_private_quotes_are_not_shown_to_the_model_for_an_open_channel():
+    past = [{'said': {'headline': '급여 조정', 'quote': '비공개 인용', 'private': True}},
+            {'said': {'headline': '공개 소식', 'quote': '공개 인용', 'private': False}}]
+    text = p.prompt({'content': ''}, [], past, False, START)
+    assert '비공개 인용' not in text and '급여' not in text and '공개 소식' in text
+    assert '비공개 인용' in p.prompt({'content': ''}, [], past, True, START)
 
 
 def test_private_material_is_not_posted_after_the_channel_opened_up(world, monkeypatch):
@@ -230,7 +239,8 @@ def test_private_sources_only_for_pm_audience(world, tmp_path, monkeypatch):
         {'url': 'https://notion.so/pm', 'title': 'PM', 'content': '급여 자료예요', 'kind': kind, 'visibility': 'pm_only'}] if kind == 'notion' else []
     settings = p.config({'mode': 'proactive', 'channel_id': '456'}, Targets('123', world.fake.get))
     def read():
-        return json.dumps(p.gather(settings, '123', world.workspace, world.fake.get, s.evidence), ensure_ascii=False)
+        private = p.is_private(settings, '123', world.fake.get)
+        return json.dumps(p.gather(settings, '123', world.workspace, world.fake.get, s.evidence, private), ensure_ascii=False)
     assert '급여' not in read() and '비공개 논의' not in read() and QUOTE in read()
     monkeypatch.setattr(notion_snapshot, 'private_delivery', lambda *_: None)
     assert '급여' in read() and '비공개 논의' in read()

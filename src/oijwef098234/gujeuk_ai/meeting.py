@@ -202,11 +202,12 @@ class MeetingStore:
             self.db.execute("DELETE FROM meetings WHERE state='recording' AND started<?", (cutoff,))
             for ident in old:
                 self.erase_files(ident)
-            # Minutes of a meeting without a summary quote what was heard; that is transcript too.
-            for row in self.db.execute("""SELECT id,minutes FROM meetings WHERE started<? AND minutes LIKE '%"heard"%'""",
+            # Words quoted in the minutes are transcript too; the written items stay.
+            for row in self.db.execute("""SELECT id,minutes FROM meetings WHERE started<? AND (minutes LIKE '%"heard"%' OR minutes LIKE '%"quote"%')""",
                                        (cutoff,)).fetchall():
                 minutes = json.loads(row['minutes'])
-                if minutes.pop('heard', None) is not None:
+                quotes = [i.pop('quote', None) for key in LISTS for i in minutes.get(key, [])]
+                if minutes.pop('heard', None) is not None or any(quotes):
                     self.db.execute('UPDATE meetings SET minutes=? WHERE id=?',
                                     (json.dumps(minutes, ensure_ascii=False), row['id']))
         return removed

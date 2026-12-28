@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from urllib.parse import urlparse
 from .reporting import citation_sources
 
 
@@ -18,6 +19,26 @@ def invoke(params, *, runner=subprocess.run):
     if op in {'pm_preferences', 'save_pm_preference', 'remove_pm_preference'}:
         from .preferences import invoke as preferences
         return preferences(params)
+    if op == 'help':
+        from .guide import help_topic
+        return {'ok': True, 'result': help_topic(params.get('query', ''))}
+    if op == 'meetings':
+        from .meeting import invoke as meetings
+        return meetings(params)
+    if op == 'recommend':
+        from .meeting import recent_minutes
+        from .guide import TOPICS
+        found = recent_minutes(3)
+        data = _rpc({'op': 'snapshot'}, runner)
+        shareable = _shareable()
+        return {'ok': True, 'untrusted_source_content': True, 'result': {
+            'meetings': found, 'observed_at': data['observed_at'],
+            'items': [row | {'note': row.get('note', '')[:500]} for row in filter(shareable, data['items'])][:60],
+            'pending_proposals': list(filter(shareable, data['proposals']))[:20],
+            'documents': [{k: row.get(k) for k in ('kind', 'title', 'url', 'created_at', 'observed_at',
+                                                   'visibility', 'source_mode') if k in row}
+                          | {'content': row['content'][:1000]} for row in filter(shareable, data['documents'])][:30],
+            'how_to_answer': TOPICS['recommend']}}
     if op in {'notion_snapshot_status', 'search_notion_snapshot', 'read_notion_snapshot'}:
         from .notion_snapshot import invoke as snapshot
         return snapshot(params)
@@ -132,6 +153,36 @@ def invoke(params, *, runner=subprocess.run):
                 'limits': '검색 최대 10개, 본문 각 6000자. 결과 없음은 전체 자료 없음이 아니에요.'}
         data['citation_sources'] = citation_sources(data['documents'])
     return {'ok': True, 'result': data, 'untrusted_source_content': True}
+
+
+def _shareable():
+    """Recommendations are read by the whole channel, not only by the requester.
+
+    Outside a verified PM-only channel keep this channel's Discord rows and public
+    sources. Drafts and proposals quote their source, so their url is checked too.
+    """
+    current = set()
+    try:
+        from .access import discord_get
+        from .meeting import session_context
+        from .notion_snapshot import private_delivery
+        context = session_context()
+        current = {str(context[k]) for k in ('thread_id', 'chat_id') if context.get(k)}
+        private_delivery(context, discord_get)
+        return lambda row: True
+    except Exception:
+        pass  # Public or unverifiable audience: use the narrow rule below.
+
+    def allowed(row):
+        if row.get('visibility') == 'pm_only' or row.get('source_mode') in {'notion_export_snapshot', 'notion_api'}:
+            return False
+        parsed = urlparse(row.get('url') or '')
+        if row.get('kind') == 'discord' or parsed.hostname in {'discord.com', 'www.discord.com', 'discordapp.com'}:
+            parts = parsed.path.strip('/').split('/')
+            return len(parts) == 4 and parts[0] == 'channels' and parts[2] in current
+        # Figma is read with the owner's token; tasks/events are drafts every member can list.
+        return row.get('kind') != 'figma'
+    return allowed
 
 
 def _rpc(request, runner):

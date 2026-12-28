@@ -40,6 +40,46 @@ def ingress_patch(text):
         if expected_session_key and session_key != expected_session_key:''')
 
 
+def voice_patch(text):
+    """burserker-meeting-v1: a consented meeting owns captured audio, not the chat agent."""
+    text = replace_once(text,
+        '                for user_id, pcm_data in completed:\n                    if not self._is_allowed_user(',
+        '''                from burserker_meeting import capture as meeting_capture
+                if await meeting_capture(self, guild_id, completed):
+                    continue  # The meeting took the whole batch.
+                for user_id, pcm_data in completed:
+                    if not self._is_allowed_user(''')
+    text = replace_once(text,
+        '                receiver = VoiceReceiver(vc, allowed_user_ids=self._allowed_user_ids)\n',
+        '''                receiver = VoiceReceiver(vc, allowed_user_ids=self._allowed_user_ids)
+                from burserker_meeting import is_live as meeting_is_live
+                receiver._burserker_meeting_live = lambda: meeting_is_live(self, guild_id)
+''')
+    text = replace_once(text,
+        '            allowed = self._allowed_user_ids\n            candidates = [',
+        '''            allowed = self._allowed_user_ids
+            if getattr(self, "_burserker_meeting_live", bool)():
+                # A guess among several people would record one under another's name.
+                humans = [m.id for m in channel.members if not m.bot]
+                if len(humans) != 1:
+                    return 0
+                allowed = {str(humans[0])}
+            candidates = [''')
+    text = replace_once(text,
+        '        from tools.voice_mode_transcript import is_whisper_hallucination\n        tmp_f = ',
+        '''        from burserker_meeting import capture as meeting_capture
+        if await meeting_capture(self, guild_id, [(user_id, pcm_data)]):
+            return
+        from tools.voice_mode_transcript import is_whisper_hallucination
+        tmp_f = ''')
+    return replace_once(text,
+        '        tree = self._client.tree\n        for name, description, args, template, followup in _native_slash_commands():',
+        '''        tree = self._client.tree
+        from burserker_meeting import register as register_meeting
+        register_meeting(self, tree)
+        for name, description, args, template, followup in _native_slash_commands():''')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', type=Path, default=Path('/opt/hermes'))
@@ -47,7 +87,7 @@ def main():
     from discord_mentions import patched_source
     changes = [('gateway/session.py', session_patch),
                ('gateway/platforms/base.py', ingress_patch),
-               ('plugins/platforms/discord/adapter.py', patched_source)]
+               ('plugins/platforms/discord/adapter.py', lambda text: voice_patch(patched_source(text)))]
     # Validate everything before writing any source.
     outputs = []
     for name, transform in changes:

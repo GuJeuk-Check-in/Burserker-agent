@@ -3,6 +3,8 @@ Never pass a token as a command argument, commit it, or paste it into a chat.
 """
 import getpass
 import json
+import os
+import re
 import subprocess
 import sys
 import ssl
@@ -11,7 +13,7 @@ from urllib.error import HTTPError, URLError
 
 MAX_VALIDATION_RESPONSE = 2 * 1024 * 1024
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-       '-o', 'ConnectTimeout=10', 'ubuntu@3.37.79.125']
+       '-o', 'ConnectTimeout=10']
 
 
 def ssh_failure(stderr):
@@ -31,12 +33,17 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def main():
+    target = os.environ.get('GUJEUK_AI_SSH_TARGET', '')
+    if target.startswith('-') or not re.fullmatch(r'(?:[\w.-]+@)?[\w.-]+', target):
+        print('GUJEUK_AI_SSH_TARGET 환경 변수에 서버 SSH 주소(사용자@호스트)를 설정해 주세요.')
+        return 1
+    ssh = SSH + [target]
     print('버서커 Figma 읽기 연결 · 토큰은 화면/채팅/명령 이력에 표시되지 않아요.')
     print('Figma 계정 설정 → 보안(Security) → Personal access tokens에서 읽기 토큰을 발급해 주세요.')
     print('필수 범위: file_content:read · file_metadata:read, 선택: file_comments:read')
     print('토큰을 입력받기 전에 서버 접속부터 확인해요.')
     try:
-        probe = subprocess.run(SSH + ['true'], capture_output=True, text=True, timeout=15)
+        probe = subprocess.run(ssh + ['true'], capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         print('서버 SSH 접속을 확인하지 못했어요. 토큰은 아직 입력받지 않았어요.')
         return 1
@@ -87,7 +94,7 @@ print('figma_credential_enrolled')
 """
     import shlex
     try:
-        result=subprocess.run(SSH + ['python3 -c '+shlex.quote(remote)],
+        result=subprocess.run(ssh + ['python3 -c '+shlex.quote(remote)],
             input=json.dumps({'token':token}),text=True,capture_output=True,timeout=45)
     except (OSError, subprocess.TimeoutExpired):
         print('Figma 읽기 확인은 통과했지만 서버 저장 연결을 마치지 못했어요. 토큰은 출력하지 않아요.')

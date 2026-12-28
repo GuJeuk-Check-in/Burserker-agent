@@ -4,23 +4,20 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import uuid
-from .agent import remote_command
+from .agent import ssh_command
 from .db import Item, default_db_path
 
 MAX_REPLY = 12 * 1024 * 1024
 
 
 def rpc_command():
-    command = remote_command()
-    directory = os.environ.get('GUJEUK_AI_REMOTE_DIR', '/home/ubuntu/gujeuk-pm')
-    # PM sidecar, never run arbitrary supplied shell commands or publish a port.
-    command[-1] = (f'cd {shlex.quote(directory)} && exec docker compose -f compose.yaml '
-                   '-f compose.pm.yaml exec -T pm-worker python -m oijwef098234.gujeuk_ai.runtime '
-                   'rpc --state /state')
-    return command
+    # Fixed command in the single container; never supplied shell text or a published port.
+    return ssh_command('exec docker exec -i --user hermes -e HOME=/opt/data '
+                       '-e PYTHONPATH=/opt/data/workspace/gujeuk-pm/src gujeuk-pm-hermes '
+                       '/opt/pm/bin/python -B -m oijwef098234.gujeuk_ai.runtime '
+                       'rpc --state /opt/data/pm-workspace')
 
 
 def ssh_request(request):

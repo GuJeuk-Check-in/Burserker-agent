@@ -187,3 +187,38 @@ def test_space_guard_distinguishes_source_rollout_and_image_build(rollout, monke
     else:
         apply()
         assert json.loads((base/'deployed.json').read_text())['topology'] == 'single'
+
+
+@pytest.mark.parametrize('fail_at', [1, 2])
+def test_full_backup_storage_never_stops_running_service(rollout, fail_at):
+    base, release, plan, previous = rollout
+    calls = []
+    def run(args, **kw):
+        calls.append([str(a) for a in args])
+        if sum('backup-check' in c for c in calls) == fail_at:
+            raise RuntimeError('backup_not_possible')
+    with pytest.raises(RuntimeError, match='backup_not_possible'):
+        deployment.deploy_single(release, previous, plan, base=base, run=run, idle=lambda: True,
+                                 ready=lambda *a, **kw: pytest.fail('runtime changed'))
+    assert not any(c[:2] == ['docker', 'stop'] or 'up' in c for c in calls)
+    assert any('build' in c for c in calls) == (fail_at == 2)
+    assert json.loads((base/'deployed.json').read_text()) == {'old': True}
+
+
+@pytest.mark.parametrize('spare,stops', [(-1, False), (60, True)])
+def test_cutover_never_starts_without_time_to_finish(rollout, monkeypatch, capsys, spare, stops):
+    base, release, plan, previous = rollout
+    calls, clock = [], [0]
+    monkeypatch.setattr(deployment, 'supervised', lambda *a: None)
+    monkeypatch.setattr(deployment.time, 'monotonic', lambda: clock[0])
+    def run(args, **kw):
+        calls.append(([str(a) for a in args], kw))
+        if 'build' in args:
+            clock[0] = 500  # The build itself consumes the caller's limit.
+    deployment.deploy_single(release, previous, plan, base=base, run=run, idle=lambda: True,
+        ready=lambda *a, **kw: None, deadline=500 + deployment.CUTOVER_SECONDS + spare)
+    changed = [(c, kw) for c, kw in calls if c[:2] == ['docker', 'stop'] or 'backup' in c or 'up' in c]
+    assert any('build' in c for c, _ in calls)
+    assert len(changed) == (3 if stops else 0) and all(kw['timeout'] for _, kw in changed)
+    assert ('deferred_not_enough_time_for_cutover' in capsys.readouterr().out) is not stops
+    assert (json.loads((base/'deployed.json').read_text()) == {'old': True}) is not stops

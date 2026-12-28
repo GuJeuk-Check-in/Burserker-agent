@@ -18,7 +18,7 @@
 
 자신의 터미널에서:
 
-`ssh -t ubuntu@3.37.79.125 'bash /home/ubuntu/gujeuk-pm/setup.sh'`
+`ssh -t "$GUJEUK_AI_SSH_TARGET" 'bash /home/ubuntu/gujeuk-pm/setup.sh'`
 
 1. 숨김 입력으로 Discord 토큰 등록. bot ID·서버·보고 채널을 Discord REST에서 확인한 뒤 저장한다.
 2. 제공자 로그인과 gpt-6.1-sol 모델 선택. 목록에 없거나 인증이 실패하면 다른 모델을 임의 선택하지 말고 중단한다.

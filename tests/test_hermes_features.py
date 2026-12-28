@@ -59,6 +59,7 @@ def test_only_safe_toolsets_are_enabled_and_other_settings_survive():
     enabled = config['platform_toolsets']['discord']
     assert enabled == features.TOOLSETS and not {'terminal', 'file', 'session_search', 'memory'} & set(enabled)
     assert config['platform_toolsets']['cli'] == ['terminal'] and config['stt']['local'] == {'model': 'base'}
+    assert config['tools']['tool_search'] == {'enabled': 'off'}
     assert config['skills']['write_approval'] is True and config['discord'] == ADMINS
     with pytest.raises(ValueError, match='admin_list'):
         features.change({'discord': {'require_mention': True}})

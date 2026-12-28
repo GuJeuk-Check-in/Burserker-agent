@@ -490,6 +490,9 @@ def dispatch(store, workspace, engine, *, get=discord_get, write=discord_write, 
             else:
                 Targets(row['actor'], get).check(config['channel_id'], reactions=bool(config['reactions']), read_history=True)
                 message_data({k: config[k] for k in ('channel_id', 'reactions', 'mention_roles', 'mention_users')} | {'content': content}, Targets(row['actor'], get))
+            if speaking and citations[0]['private'] and not config['dm']:
+                from .notion_snapshot import private_delivery  # The audience may have widened during inference.
+                private_delivery({'actor_id': row['actor'], 'chat_id': config['channel_id']}, get)
             elapsed = time.monotonic() - started
             if elapsed > 240 or clock + elapsed - when > 1800:
                 raise ValueError('generation_deadline_exceeded')

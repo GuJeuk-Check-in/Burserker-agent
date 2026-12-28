@@ -2,8 +2,8 @@
 
 Installed as burserker_meeting in the pinned image. While a meeting is live the
 listen loop hands every utterance here instead of to the chat agent. The team
-agreed to be recorded, so everyone is included unless they opted out; audio of
-people who opted out is dropped before it is stored.
+agreed to be recorded, so everyone is included unless they opted out. Audio of bots, of
+people who opted out, and of anyone who could not be shown the notice is never stored.
 """
 from array import array
 import asyncio
@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 SOURCE = '/opt/data/workspace/gujeuk-pm/src'
 MAX_SECONDS, EMPTY_SECONDS, OFFLINE_SECONDS, SPLIT_SECONDS = 4 * 3600, 15, 30, 60
 BYTES_PER_SECOND = 48000 * 2 * 2
+GONE = {403, 404}  # Discord will not accept this channel again without a person's help.
 MAX_PAUSE = 3  # Longer than Hermes' end-of-utterance silence.
 SHORTEST = 0.1  # Hermes drops anything under 0.5 s, which loses answers such as '네'.
 
@@ -83,10 +84,20 @@ def pages(text, limit=1900):
         yield page
 
 
+def sees(channel, member):
+    try:
+        if getattr(channel, 'is_private', bool)():
+            return False  # A private thread: membership is unknown, so use the call's own chat.
+        return bool(channel.permissions_for(member).view_channel)
+    except Exception:
+        return False
+
+
 class Live:
     def __init__(self, ident, guild, voice, text, refused):
         self.ident, self.guild, self.voice, self.text = ident, guild, voice, text
         self.started, self.refused, self.told, self.dropping = time.time(), set(refused), set(), False
+        self.unreached = set()
         self.empty_since, self.offline_since, self.lost, self.stopping = None, None, 0, False
         self.saving = set()
 
@@ -137,6 +148,12 @@ class Meetings:
     async def save(self, live, user_id, pcm, finish):
         start = max(0, finish - len(pcm) / BYTES_PER_SECOND)
         member = live.guild.get_member(user_id)
+        if getattr(member, 'bot', False):
+            return
+        if user_id not in live.told and member:  # Joined and spoke before the monitor noticed.
+            await self.remind(live, [member])
+        if user_id not in live.told or user_id in live.refused:
+            return
         name = getattr(member, 'display_name', '') or '이름 미확인'
         def write(store):
             if shutil.disk_usage(store.root).free < 1024 ** 3:
@@ -168,7 +185,7 @@ class Meetings:
                 raise RuntimeError('receiver_unavailable')
             receiver.MIN_SPEECH_DURATION = SHORTEST
             adapter._cancel_voice_timeout(guild.id)
-            await self.announce(live)
+            await self.announce(live, [m for m in getattr(voice, 'members', []) if not m.bot])
             await self.worker(ident)
         except Exception as error:
             logger.warning('Meeting start failed: %s', type(error).__name__)
@@ -180,8 +197,25 @@ class Meetings:
         self.task(self.monitor(live))
         return f'회의를 시작했어요. 통화방에서 모두 나가면 자동으로 끝나고 회의록을 올려요. (회의 ID {ident})'
 
-    async def announce(self, live):
+    async def announce(self, live, people):
+        hidden = [m for m in people if not sees(live.text, m)]
+        await self.notice(live, live.text, [m for m in people if m not in hidden])
+        await self.reach(live, hidden)
+
+    async def reach(self, live, hidden):
+        """Tell people who cannot open the minutes channel in the call's own chat, or do not record them."""
+        if not hidden:
+            return
+        try:
+            await self.notice(live, live.voice, hidden)
+        except Exception as error:
+            logger.warning('Recording notice not delivered: %s', type(error).__name__)
+            live.told.difference_update(m.id for m in hidden)
+            live.unreached.update(m.id for m in hidden)
+
+    async def notice(self, live, channel, people):
         import discord
+        live.told.update(m.id for m in people)
         view = discord.ui.View(timeout=None)
         async def agree(interaction):
             user_id, now = interaction.user.id, self.live.get(live.guild.id)
@@ -204,10 +238,10 @@ class Meetings:
             button = discord.ui.Button(label=label, style=style)
             button.callback = callback
             view.add_item(button)
-        await live.text.send('🔴 **회의 기록을 시작해요.**\n통화방에 있는 사람의 발언을 모두 기록해요. 원하지 않으면 `기록하지 않기`를 눌러 주세요.\n'
+        await channel.send((' '.join(m.mention for m in people) + '\n' if people else '') + '🔴 **회의를 기록해요.**\n통화방에 있는 사람의 발언을 모두 기록해요. 원하지 않으면 `기록하지 않기`를 눌러 주세요.\n'
             '음성은 서버 안에서 전사한 뒤 바로 지우고, 전사문은 90일 동안 보관해요. '
-            '회의록을 만들 때 전사문은 봇이 쓰는 AI 모델에 전달돼요. 회의록은 이 채널에 올라와요.',
-            view=view, allowed_mentions=discord.AllowedMentions.none())
+            '회의록을 만들 때 전사문은 봇이 쓰는 AI 모델에 전달돼요. 회의록은 회의를 시작한 채널에 올라와요.',
+            view=view, allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=people))
 
     def drop_unfinished(self, live, user_id):
         receiver = self.adapter._voice_receivers.get(live.guild.id)
@@ -240,10 +274,9 @@ class Meetings:
 
     async def remind(self, live, people):
         import discord
-        if not live.told:
-            live.told.update(m.id for m in people)  # They saw the announcement.
-            return
-        late = [m for m in people if m.id not in live.told]
+        new = [m for m in people if m.id not in live.told | live.unreached]
+        await self.reach(live, [m for m in new if not sees(live.text, m)])
+        late = [m for m in new if sees(live.text, m)]
         if late:
             live.told.update(m.id for m in late)
             await live.text.send(' '.join(m.mention for m in late) + ' 회의를 기록하고 있어요. 원하지 않으면 위 안내에서 `기록하지 않기`를 눌러 주세요.',
@@ -287,23 +320,37 @@ class Meetings:
             raise
         self.task(self.finalize(ident, text, lost))
 
+    async def left(self, guild):
+        """Meetings that a restart or a failed post left behind."""
+        live = self.live.get(guild.id)
+        rows = await asyncio.to_thread(self.db, lambda s: s.leftovers())
+        return [r for r in rows if r['id'] not in self.finalizing and not (live and r['id'] == live.ident)]
+
     async def resume(self, guild):
-        """Minutes that a restart or a failed post left behind go to the channel they started in."""
-        row = await asyncio.to_thread(self.db, lambda s: s.unfinished())
-        if row is None:
-            return ''
-        if row['id'] not in self.finalizing:
-            text = guild.get_channel_or_thread(int(row['channel']))
-            if text is None:
-                try:
-                    text = await guild.fetch_channel(int(row['channel']))  # For example an archived thread.
-                except Exception as error:
-                    if getattr(error, 'status', None) not in {403, 404}:
-                        raise
-            await self.process(row['id'], text)
-            if text is None:  # Other channels may have another audience, so it is kept but not posted.
-                return '이전 회의를 시작한 채널이 없어져서 회의록을 올리지 않고 보관만 할게요. PM 전용 채널에서 저에게 회의록을 물어보면 볼 수 있어요.'
-        return f'이전 회의의 회의록을 만들고 있어요. <#{row["channel"]}>에 올릴게요.'
+        """Minutes go to the channel each meeting started in; other channels may have another audience."""
+        async with self.turn:
+            rows, lost = await self.left(guild), 0
+            for row in rows:
+                text = guild.get_channel_or_thread(int(row['channel']))
+                if text is None:
+                    try:
+                        text = await guild.fetch_channel(int(row['channel']))  # For example an archived thread.
+                    except Exception as error:
+                        if getattr(error, 'status', None) not in GONE:
+                            raise
+                        lost += 1
+                await self.process(row['id'], text)
+        if not rows:
+            return '정리할 회의가 없어요.'
+        return (f'회의 {len(rows)}개의 회의록을 만들고 있어요. 각 회의를 시작한 채널에 올릴게요.'
+                + (f' {lost}개는 채널이 없어져서 올리지 않고 보관만 할게요. PM 전용 채널에서 저에게 물어보면 볼 수 있어요.' if lost else ''))
+
+    async def erase(self, guild):
+        async with self.turn:
+            rows = await self.left(guild)
+            for row in rows:
+                await asyncio.to_thread(self.db, lambda s, ident=row['id']: s.discard(ident))
+        return f'남아 있던 회의 {len(rows)}개의 음성과 전사문을 모두 지웠어요.'
 
     async def cancel(self, guild):
         async with self.turn:
@@ -320,13 +367,22 @@ class Meetings:
         return '회의를 취소하고 이 회의의 음성과 전사문을 모두 지웠어요.'
 
     async def open(self, guild, voice, text, user):
+        """(reply, buttons): start here, or show what can be done with a running or leftover meeting."""
         async with self.turn:
-            if guild.id in self.live:  # Someone else started it while this waited.
-                return await self.status(self.live[guild.id])
-            left = await self.resume(guild)
+            live = self.live.get(guild.id)
+            if live:  # Perhaps someone else started it while this waited.
+                return await self.status(live), None if live.stopping else self.controls(live)
+            rows = await self.left(guild)
             if voice is None:
-                return left or '먼저 회의할 통화방에 들어간 뒤 `/회의`를 실행해 주세요.'
-            return await self.start(guild, voice, text, user) + ('\n' + left if left else '')
+                reply = '먼저 회의할 통화방에 들어간 뒤 `/회의`를 실행해 주세요.'
+            else:
+                for row in rows:  # Closed, but neither transcribed further nor posted until a person decides.
+                    await asyncio.to_thread(self.db, lambda s, ident=row['id']: s.end(ident))
+                reply = await self.start(guild, voice, text, user)
+        if not rows:
+            return reply, None
+        return (reply + f'\n정리하지 못한 이전 회의가 {len(rows)}개 있어요. 회의록을 만들지, 녹음을 지울지 골라 주세요.',
+                self.buttons((('회의록 만들기', 'primary', self.resume), ('지우기', 'danger', self.erase)), guild))
 
     async def status(self, live):
         counts = await asyncio.to_thread(self.db, lambda s: s.counts(live.ident))
@@ -334,16 +390,25 @@ class Meetings:
                 f'기록 제외 {len(live.refused)}명 · 저장 실패 {live.lost}개\n통화방에서 모두 나가면 자동으로 끝나요.')
 
     def controls(self, live):
+        def only(action):
+            async def run(guild):  # An old button must not end a newer meeting.
+                return await action(guild) if self.live.get(guild.id) is live else '이미 끝난 회의예요.'
+            return run
+        return self.buttons((('지금 끝내기', 'primary', only(self.stop)), ('취소하고 지우기', 'danger', only(self.cancel))), live.guild)
+
+    def buttons(self, choices, guild):
         import discord
         view = discord.ui.View(timeout=600)
-        for label, style, action in (('지금 끝내기', discord.ButtonStyle.primary, self.stop),
-                                     ('취소하고 지우기', discord.ButtonStyle.danger, self.cancel)):
+        for label, style, action in choices:
             async def press(interaction, action=action):
                 await interaction.response.defer(thinking=True, ephemeral=True)
-                # An old button must not end a newer meeting.
-                reply = await action(live.guild) if self.live.get(live.guild.id) is live else '이미 끝난 회의예요.'
+                try:
+                    reply = await action(guild)
+                except Exception as error:
+                    logger.warning('Meeting button failed: %s', type(error).__name__)
+                    reply = '처리하지 못했어요. 잠시 뒤 `/회의`를 다시 실행해 주세요.'
                 await interaction.followup.send(reply, ephemeral=True)
-            button = discord.ui.Button(label=label, style=style)
+            button = discord.ui.Button(label=label, style=getattr(discord.ButtonStyle, style))
             button.callback = press
             view.add_item(button)
         return view
@@ -388,6 +453,7 @@ class Meetings:
 
     async def finalize(self, ident, text, lost):
         import discord
+        posting = False
         try:
             process = await self.worker(ident)
             if await self.wait(process, 4 * 3600):
@@ -400,11 +466,15 @@ class Meetings:
             if not result.get('ok'):
                 raise RuntimeError('minutes_failed')
             minutes = result['minutes'] + (f'\n저장하지 못한 발언 구간이 {lost}개 있어요.' if lost else '')
+            posting = True
             for page in pages(minutes) if text else ():
                 await text.send(page, allowed_mentions=discord.AllowedMentions.none())
             await asyncio.to_thread(self.db, lambda s: s.posted(ident))
         except Exception as error:
             logger.warning('Meeting minutes failed: %s', type(error).__name__)
+            if posting and getattr(error, 'status', None) in GONE:
+                await asyncio.to_thread(self.db, lambda s: s.posted(ident))  # Kept for PMs; retrying cannot help.
+                return
             if text:
                 await text.send('회의록을 만들지 못했어요. 기록은 남아 있으니 `/회의`를 다시 실행하면 이어서 처리해요.')
         finally:
@@ -437,14 +507,10 @@ async def handle(meetings, interaction):
     await interaction.response.defer(thinking=True, ephemeral=True)
     extra = {}
     try:
-        live = meetings.live.get(guild.id)
         voice = getattr(getattr(user, 'voice', None), 'channel', None)
-        if live:
-            reply = await meetings.status(live)
-            if not live.stopping:
-                extra['view'] = meetings.controls(live)
-        else:
-            reply = await meetings.open(guild, voice, interaction.channel, user)
+        reply, view = await meetings.open(guild, voice, interaction.channel, user)
+        if view:
+            extra['view'] = view
     except Exception as error:
         logger.warning('Meeting command failed: %s', type(error).__name__)
         reply, extra = '회의 명령을 처리하지 못했어요. 잠시 뒤 `/회의`를 다시 실행해 주세요.', {}

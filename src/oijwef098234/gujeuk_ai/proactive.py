@@ -148,10 +148,14 @@ def gather(settings, actor, workspace, get, evidence):
     else:
         docs = [d for d in docs if d.get('visibility') != 'pm_only'
                 and d.get('source_mode') not in {'notion_export_snapshot', 'notion_api'}]
-    budget, result = 90000, []
-    for doc in docs:
-        text = doc.get('content', '')[:min(5000, budget)]
-        budget -= len(text)
+    # Each kind has its own share, so long pages never push out minutes or recent talk.
+    left, result = {'meeting': 30000, 'discord': 30000, 'page': 30000}, []
+    def kind(doc):
+        return ('meeting' if doc['url'].startswith('meeting:') else
+                'discord' if doc['url'].startswith('https://discord.com/') else 'page')
+    for doc in sorted(docs, key=lambda d: list(left).index(kind(d))):
+        text = doc.get('content', '')[:min(5000, left[kind(doc)])]
+        left[kind(doc)] -= len(text)
         if text:
             result.append({k: doc.get(k, '') for k in ('url', 'title', 'created_at')} | {'content': text})
     return result
@@ -229,7 +233,7 @@ def compose(store, row, settings, workspace, engine, clock, *, get, evidence, re
     proof = (f'근거: {" ".join(source["title"].split())[:80]}'.replace('@', '') if source['url'].startswith('meeting:')
              else f'[근거](<{source["url"]}>)')
     return (f'{MARK}**{lines[0]}**\n{lines[1]} ({proof})\n다음: {lines[2]}\n{FOOTER}',
-            [{'headline': lines[0], 'url': source['url'], 'quote': quote[:500]}], '')
+            [{'headline': lines[0], 'url': source['url'], 'quote': quote[:500], 'private': private}], '')
 
 
 def payload(settings, content, actor, targets, write):

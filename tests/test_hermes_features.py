@@ -45,6 +45,9 @@ def test_notes_need_own_words_and_are_seen_only_by_their_owner(tmp_path, monkeyp
         call('forget', key='담당')
     fake.confirm = '담당 지워줘'
     assert call('forget', key='담당') == {}
+    path.write_bytes(b'not a database')
+    monkeypatch.setattr(preferences, 'turn_context', lambda **_: {'context': '팀 규칙'})
+    assert notes.turn_context() == {'context': '팀 규칙'}
     path.write_bytes(b'')  # An interrupted first save.
     assert call('my_notes') == {}
 

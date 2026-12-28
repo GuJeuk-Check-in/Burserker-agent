@@ -99,6 +99,11 @@ class MeetingStore:
             self.db.execute('INSERT OR IGNORE INTO refusals VALUES(?)' if refused
                             else 'DELETE FROM refusals WHERE user=?', (user,))
 
+    def leftovers(self):
+        """Discord meetings without posted minutes, newest first."""
+        return [dict(r) for r in self.db.execute("""SELECT * FROM meetings WHERE source='discord'
+            AND (state IN ('recording','ended') OR id IN (SELECT meeting FROM unposted)) ORDER BY started DESC""")]
+
     def end(self, ident):
         with self.db:
             self.db.execute("UPDATE meetings SET state='ended',ended=? WHERE id=? AND state='recording'",
@@ -197,6 +202,13 @@ class MeetingStore:
             self.db.execute("DELETE FROM meetings WHERE state='recording' AND started<?", (cutoff,))
             for ident in old:
                 self.erase_files(ident)
+            # Minutes of a meeting without a summary quote what was heard; that is transcript too.
+            for row in self.db.execute("""SELECT id,minutes FROM meetings WHERE started<? AND minutes LIKE '%"heard"%'""",
+                                       (cutoff,)).fetchall():
+                minutes = json.loads(row['minutes'])
+                if minutes.pop('heard', None) is not None:
+                    self.db.execute('UPDATE meetings SET minutes=? WHERE id=?',
+                                    (json.dumps(minutes, ensure_ascii=False), row['id']))
         return removed
 
 

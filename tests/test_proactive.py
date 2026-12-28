@@ -182,6 +182,35 @@ def test_direct_message_reaches_only_the_approving_pm(world):
     assert posts(world.fake)[0][1] == '/channels/700/messages'
 
 
+def test_long_pages_do_not_push_out_minutes(world, monkeypatch):
+    monkeypatch.setattr(p, 'minutes', lambda _: [{'url': 'meeting:1', 'title': '회의록', 'content': '정한 일'}])
+    monkeypatch.setattr(p, 'filter_evidence', lambda result, *_, **__: result)
+    world.workspace.search_documents = lambda q, kind, limit: [
+        {'url': f'https://{"discord.com" if kind == "discord" else kind}/{n}', 'title': 't', 'content': '가' * 9000, 'kind': kind} for n in range(12)]
+    urls = [d['url'] for d in p.gather(p.config({'mode': 'proactive', 'dm': True}, None), '123', world.workspace, world.fake.get, None)]
+    assert urls[0] == 'meeting:1' and sum('discord.com' in u for u in urls) == 6 and len(urls) == 13
+
+
+def test_private_material_is_not_posted_after_the_channel_opened_up(world, monkeypatch):
+    opened = []
+    def check(*_):
+        if opened:
+            raise access.AccessDenied('now public')
+    monkeypatch.setattr(notion_snapshot, 'private_delivery', check)
+    world.enable()
+    world.engine.hook = lambda: opened.append(1)
+    assert world.run()[0]['error'] == 'AccessDenied' and not posts(world.fake)
+
+
+def test_bell_on_an_unconfirmed_message_still_counts(world):
+    world.enable()
+    world.fake.fail_readback = True
+    assert 'error' in world.run()[0] and len(posts(world.fake)) == 1
+    world.fake.fail_readback = False
+    world.fake.pressed[p.quoted(p.STOP, safe='') + '?limit=100'] = ['123']
+    assert world.run(24)[0]['reason'] == 'stopped_by_reaction'
+
+
 def test_only_own_dm_or_one_channel_can_be_configured(world):
     targets = Targets('123', world.fake.get)
     for bad in ({'dm': True, 'channel_id': '456'}, {}, {'dm': '123'}, {'channel_id': '456', 'user': '9'},

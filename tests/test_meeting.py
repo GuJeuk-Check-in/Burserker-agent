@@ -591,9 +591,10 @@ def test_nobody_is_recorded_before_the_notice_is_out(bot, store):
         both = asyncio.gather(x.capture(1, [(44, PCM)]), x.capture(1, [(44, PCM)]))
         await asyncio.sleep(0.05)
         assert not store.counts(ident)
+        released = time.monotonic()
         sending.set()
         await both
-        assert not store.counts(ident)
+        assert not store.counts(ident) and x.live[1].retry[44] >= released + voice.RETRY_SECONDS
         x.adapter._voice_clients[1].channel = moved  # Moved to a call whose chat the guest cannot open.
         x.live[1].retry.clear()
         await x.capture(1, [(44, PCM)])

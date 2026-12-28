@@ -217,7 +217,8 @@ class Meetings:
                     live.told.update(m.id for m in group)
                 except Exception as error:
                     logger.warning('Recording notice not delivered: %s', type(error).__name__)
-            live.retry.update({m.id: clock + RETRY_SECONDS for m in new if m.id not in live.told})
+            again = time.monotonic() + RETRY_SECONDS  # From now: slow sends must not use up the pause.
+            live.retry.update({m.id: again for m in new if m.id not in live.told})
 
     def call(self, live):
         """The bot may have been moved since the meeting started."""
